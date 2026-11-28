@@ -151,6 +151,23 @@ func TestCredentialNamedStackPrintsItsOwnCopy(t *testing.T) {
 	}
 }
 
+func TestCredentialUnknownStateShowsStoredPassword(t *testing.T) {
+	row := credentialRow{
+		Stack: "Tcas", Realm: "emobase-tcas", User: "coco",
+		Seed: string(stateUnknown), Password: "stored-secret",
+	}
+	out := renderCredentialDetail(row, "")
+	for _, want := range []string{
+		"password: stored-secret (stored, unverified)",
+		"could not be verified",
+		"portal host",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output is missing %q:\n%s", want, out)
+		}
+	}
+}
+
 func TestCredentialChangedStateShowsStoredPassword(t *testing.T) {
 	root := credentialFixture(t)
 	out, errb, code := runCLI(t, "--workspace", root, "--no-color", "credential", "show", "dmel")

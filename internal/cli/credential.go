@@ -278,8 +278,13 @@ func renderCredentialDetail(r credentialRow, adminURL string) string {
 	case stateMissing:
 		fmt.Fprintln(&b, "Keycloak has no such user in this realm, so the stored value cannot work.")
 	default:
+		if r.Password != "" {
+			fmt.Fprintf(&b, "password: %s (stored, unverified)\n", r.Password)
+		} else {
+			fmt.Fprintln(&b, "No COCO_PASSWORD is stored in this checkout.")
+		}
 		fmt.Fprintln(&b, "The seed password could not be verified (Keycloak unreachable or admin credentials missing).")
-		fmt.Fprintln(&b, muted("Check the admin login with `emobase credential show keycloak`."))
+		fmt.Fprintln(&b, muted("Check the admin login on the portal host with `emobase credential show keycloak`."))
 	}
 	return b.String()
 }
