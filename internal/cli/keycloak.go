@@ -50,7 +50,8 @@ func (a *App) keycloakRealmCreateCmd() *cobra.Command {
 		Use:   "create",
 		Short: "Create a realm and a client for a site",
 		Long: `Create a Keycloak realm, a confidential client and a seed user on the
-portal host, then print the block a species .env needs.
+portal host, then print the block a species .env needs and a ready-to-run
+'emobase create species' command for the species server.
 
 The client secret and seed password are generated; they are never prompted.
 Use --client-secret or --coco-password only when another system must supply
@@ -210,7 +211,61 @@ func (a *App) runRealmCreate(cmd *cobra.Command, o *realmCreateOpts) error {
 		fmt.Fprintf(out, "Created %s (%s) for %s.\n\n", o.realm, o.clientID, origin)
 	}
 	fmt.Fprint(out, block)
+	if o.species != "" {
+		portalURL, _ := ws.Portal.Get("PUBLIC_SERVER")
+		portalURL = strings.TrimRight(strings.TrimSpace(portalURL), "/")
+		if portalURL != "" {
+			fmt.Fprintln(out)
+			fmt.Fprintln(out, muted("Next, on the species server:"))
+			fmt.Fprintln(out)
+			fmt.Fprint(out, speciesCreateCommand(o.species, portalURL, origin, o.realm, o.clientID, o.clientSecret, o.cocoUser, o.cocoPass))
+		}
+	}
 	return nil
+}
+
+// speciesCreateCommand renders the remote-species command with the values
+// created here, ready to copy to the species server.
+func speciesCreateCommand(species, portal, public, realm, clientID, secret, cocoUser, cocoPass string) string {
+	args := []struct{ flag, value string }{
+		{"--portal-server", portal},
+		{"--public-server", public},
+		{"--keycloak-realm", realm},
+		{"--keycloak-client-id", clientID},
+		{"--keycloak-client-secret", secret},
+		{"--coco-username", cocoUser},
+		{"--coco-password", cocoPass},
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "emobase create species %s \\\n", shellQuote(species))
+	for i, arg := range args {
+		suffix := " \\"
+		if i == len(args)-1 {
+			suffix = ""
+		}
+		fmt.Fprintf(&b, "  %s %s%s\n", arg.flag, shellQuote(arg.value), suffix)
+	}
+	return b.String()
+}
+
+// shellQuote makes a value safe to paste into a POSIX shell.
+func shellQuote(v string) string {
+	if v == "" {
+		return "''"
+	}
+	safe := true
+	for _, r := range v {
+		if !(r == '-' || r == '_' || r == '.' || r == '/' || r == ':' ||
+			r == '@' || r == '+' || r == '=' || r == '%' || r == ',' ||
+			r >= '0' && r <= '9' || r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z') {
+			safe = false
+			break
+		}
+	}
+	if safe {
+		return v
+	}
+	return "'" + strings.ReplaceAll(v, "'", `'\''`) + "'"
 }
 
 type realmOriginOpts struct {

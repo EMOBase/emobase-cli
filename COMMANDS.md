@@ -137,6 +137,8 @@ emobase keycloak realm add-origin \
 Realm ownership, the same-host and remote flows, defaults, `--print-env`, and
 `--rotate-secret` are covered in
 [REALMS.md](https://github.com/EMOBase/emobase-docs/blob/main/REALMS.md).
+`realm create` prints the species `.env` block and a ready-to-run
+`emobase create species` command with the generated values.
 
 ## Changing public URLs
 

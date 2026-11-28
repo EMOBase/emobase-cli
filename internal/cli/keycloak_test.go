@@ -1,6 +1,39 @@
 package cli
 
-import "testing"
+import (
+	"testing"
+)
+
+func TestSpeciesCreateCommand(t *testing.T) {
+	got := speciesCreateCommand("Tcas", "https://emobase.test", "https://tcas.emobase.test",
+		"emobase-tcas", "emobase-tcas-client", "abc'def", "coco", "p@ss")
+	want := "emobase create species Tcas \\\n" +
+		"  --portal-server https://emobase.test \\\n" +
+		"  --public-server https://tcas.emobase.test \\\n" +
+		"  --keycloak-realm emobase-tcas \\\n" +
+		"  --keycloak-client-id emobase-tcas-client \\\n" +
+		"  --keycloak-client-secret 'abc'\\''def' \\\n" +
+		"  --coco-username coco \\\n" +
+		"  --coco-password p@ss\n"
+	if got != want {
+		t.Fatalf("command =\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestShellQuote(t *testing.T) {
+	cases := map[string]string{
+		"":                              "''",
+		"abc-123_x":                     "abc-123_x",
+		"https://emobase.test/keycloak": "https://emobase.test/keycloak",
+		"a b":                           "'a b'",
+		"a'b":                           `'a'\''b'`,
+	}
+	for in, want := range cases {
+		if got := shellQuote(in); got != want {
+			t.Errorf("shellQuote(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
 
 func TestSpeciesOrigin(t *testing.T) {
 	cases := []struct {
