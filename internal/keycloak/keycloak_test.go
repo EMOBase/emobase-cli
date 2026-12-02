@@ -107,6 +107,38 @@ func TestLists(t *testing.T) {
 	}
 }
 
+func TestRealmExists(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/realms/master/protocol/openid-connect/token":
+			_, _ = w.Write([]byte(`{"access_token":"token","expires_in":300}`))
+		case "/admin/realms/ibb":
+			_, _ = w.Write([]byte(`{"realm":"ibb"}`))
+		case "/admin/realms/missing":
+			http.NotFound(w, r)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	kc := New(srv.URL, "admin", "pass")
+	exists, err := kc.RealmExists(t.Context(), "ibb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !exists {
+		t.Fatal("ibb should exist")
+	}
+	exists, err = kc.RealmExists(t.Context(), "missing")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if exists {
+		t.Fatal("missing should not exist")
+	}
+}
+
 func TestMatchesOrigin(t *testing.T) {
 	tests := []struct {
 		name     string

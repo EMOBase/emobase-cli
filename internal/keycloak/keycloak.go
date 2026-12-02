@@ -225,6 +225,19 @@ func (c *Client) Users(ctx context.Context, realm string) ([]UserSummary, error)
 	return reps, nil
 }
 
+// RealmExists reports whether a realm exists.
+func (c *Client) RealmExists(ctx context.Context, realm string) (bool, error) {
+	path := fmt.Sprintf("/admin/realms/%s", url.PathEscape(realm))
+	status, err := c.adminDo(ctx, http.MethodGet, path, nil, nil)
+	if status == http.StatusNotFound {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 // ClientRep is the Keycloak client representation we care about.
 type ClientRep struct {
 	ID           string   `json:"id"`

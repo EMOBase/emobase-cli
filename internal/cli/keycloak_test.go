@@ -66,6 +66,28 @@ func TestValidKeycloakName(t *testing.T) {
 	}
 }
 
+func TestUserLabel(t *testing.T) {
+	cases := []struct {
+		existed, reset bool
+		want           string
+	}{
+		{false, true, "created"},
+		{true, true, "exists, password reset"},
+		{true, false, "exists, password unchanged"},
+	}
+	for _, tc := range cases {
+		if got := userLabel(tc.existed, tc.reset); got != tc.want {
+			t.Errorf("userLabel(%v, %v) = %q, want %q", tc.existed, tc.reset, got, tc.want)
+		}
+	}
+	if got := existsLabel(true, "created"); got != "already exists" {
+		t.Errorf("existsLabel(true) = %q", got)
+	}
+	if got := existsLabel(false, "created"); got != "created" {
+		t.Errorf("existsLabel(false) = %q", got)
+	}
+}
+
 func TestRandomToken(t *testing.T) {
 	a, err := randomToken(24)
 	if err != nil {

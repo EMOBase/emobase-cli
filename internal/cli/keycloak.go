@@ -27,7 +27,7 @@ Realm creation and origin changes require the portal's Keycloak container and
 admin credentials, so they are only available on the portal host. A species
 server can consume the credentials but cannot manage Keycloak.`,
 	}
-	cmd.AddCommand(a.keycloakRealmCmd())
+	cmd.AddCommand(a.keycloakRealmCmd(), a.keycloakConfigSpeciesCmd())
 	return cmd
 }
 
@@ -56,9 +56,10 @@ portal host, then print the block a species .env needs and a ready-to-run
 
 The client secret and seed password are generated; they are never prompted.
 Use --client-secret or --coco-password only when another system must supply
-them. If the realm already exists, use 'emobase keycloak realm credentials' to
-read its client secret and reset the seed password, or 'add-origin' to allow
-another origin.`,
+them. For normal setup and for an existing realm, use
+'emobase keycloak config-species <species>': it creates what is missing and
+keeps the existing client secret and seed password. Use 'realm credentials' to
+browse realms, clients and users without changing them.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return a.runRealmCreate(cmd, o)
@@ -310,6 +311,292 @@ func (a *App) runRealmCredentials(cmd *cobra.Command, o *realmCredentialsOpts) e
 		fmt.Fprintln(out, muted("Password was not reset. Use the existing password for "+o.cocoUser+"."))
 	}
 	return nil
+}
+
+type configSpeciesOpts struct {
+	species, realm, origin, clientID, clientSecret, cocoUser, cocoPass string
+	resetCoco, rotateSecret, printEnv, dryRun                          bool
+}
+
+func (a *App) keycloakConfigSpeciesCmd() *cobra.Command {
+	o := &configSpeciesOpts{}
+	cmd := &cobra.Command{
+		Use:   "config-species <species>",
+		Short: "Make a species' realm, client and seed user match what it needs",
+		Long: `Check a species' Keycloak setup and make it correct. It asks for the
+realm, client, origin and seed user, then creates whatever is missing. An
+existing client keeps its secret and gains the origin when needed. For an
+existing user it asks whether to reset the password. If you decline,
+COCO_PASSWORD is printed as ********.
+
+Use this for both a new and an existing installation. 'realm create' is only for
+a realm that must not exist yet; 'realm credentials' browses without changing
+anything.`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			o.species = args[0]
+			return a.runConfigSpecies(cmd, o)
+		},
+	}
+	f := cmd.Flags()
+	f.StringVar(&o.realm, "realm", "", "realm name (default: emobase-<species>)")
+	f.StringVar(&o.clientID, "client-id", "", "client ID (default: <realm>-client)")
+	f.StringVar(&o.origin, "origin", "", "browser origin, for example https://tcas.example.org")
+	f.StringVar(&o.cocoUser, "coco-username", "", "seed user name (default coco)")
+	f.StringVar(&o.cocoPass, "coco-password", "", "set this seed password without asking")
+	f.BoolVar(&o.resetCoco, "reset-coco-password", false, "generate a new seed password instead of asking")
+	f.BoolVar(&o.rotateSecret, "rotate-secret", false, "replace the secret of an existing client")
+	f.BoolVar(&o.printEnv, "print-env", false, "print only the .env block")
+	f.BoolVar(&o.dryRun, "dry-run", false, "print the commands without changing Keycloak")
+	return cmd
+}
+
+func (a *App) runConfigSpecies(cmd *cobra.Command, o *configSpeciesOpts) error {
+	ws, err := a.Workspace()
+	if err != nil {
+		return err
+	}
+	if ws.Portal == nil || ws.Portal.MissingEnv {
+		return fmt.Errorf("no portal checkout found; configure the realm on the portal host")
+	}
+	ctx := cmd.Context()
+	if !o.dryRun && !keycloakRunning(ctx, ws) {
+		return portalNotRunningError(cmd, ws)
+	}
+	publicURL, _ := ws.Portal.Get("KEYCLOAK_PUBLIC_URL")
+	if strings.TrimSpace(publicURL) == "" {
+		return fmt.Errorf("%s has no KEYCLOAK_PUBLIC_URL", ws.Portal.EnvPath)
+	}
+	admin, _ := ws.Portal.Get("KEYCLOAK_ADMIN")
+	adminPass, _ := ws.Portal.Get("KEYCLOAK_ADMIN_PASSWORD")
+	if strings.TrimSpace(admin) == "" || adminPass == "" {
+		return fmt.Errorf("%s has no KEYCLOAK_ADMIN / KEYCLOAK_ADMIN_PASSWORD", ws.Portal.EnvPath)
+	}
+
+	realmDefault, originDefault := "", ""
+	if o.species != "" {
+		slug := speciesSlug(o.species)
+		if slug == "" {
+			return fmt.Errorf("invalid species code %q", o.species)
+		}
+		realmDefault = "emobase-" + slug
+		if sp := ws.FindSpecies(o.species); sp != nil {
+			originDefault, _ = sp.Get("PUBLIC_SERVER")
+		}
+		if originDefault == "" {
+			originDefault = speciesOrigin(publicURL, slug)
+		}
+	}
+
+	if o.realm == "" {
+		switch {
+		case a.Yes && realmDefault != "":
+			o.realm = realmDefault
+		case realmDefault != "":
+			if err := prompt(cmd, "Realm", realmDefault, &o.realm); err != nil {
+				return err
+			}
+		default:
+			value, err := promptRequired(cmd, "Realm", "emobase-tcas")
+			if err != nil {
+				return err
+			}
+			o.realm = value
+		}
+	}
+	if !validKeycloakName(o.realm) {
+		return fmt.Errorf("invalid realm name %q", o.realm)
+	}
+	if o.clientID == "" {
+		clientDefault := o.realm + "-client"
+		if a.Yes {
+			o.clientID = clientDefault
+		} else if err := prompt(cmd, "Client ID", clientDefault, &o.clientID); err != nil {
+			return err
+		}
+	}
+	if !validKeycloakName(o.clientID) {
+		return fmt.Errorf("invalid client ID %q", o.clientID)
+	}
+	if o.origin == "" {
+		switch {
+		case a.Yes && originDefault != "":
+			o.origin = originDefault
+		case originDefault != "":
+			if err := prompt(cmd, "Species origin", originDefault, &o.origin); err != nil {
+				return err
+			}
+		default:
+			value, err := promptRequired(cmd, "Species origin", "https://tcas.example.org")
+			if err != nil {
+				return err
+			}
+			o.origin = value
+		}
+	}
+	origin, err := normalizeOrigin(o.origin)
+	if err != nil {
+		return fmt.Errorf("species origin: %w", err)
+	}
+	if o.cocoUser == "" {
+		if a.Yes {
+			o.cocoUser = "coco"
+		} else if err := prompt(cmd, "Coco username", "coco", &o.cocoUser); err != nil {
+			return err
+		}
+	}
+	if strings.TrimSpace(o.cocoUser) == "" {
+		return fmt.Errorf("coco username is required")
+	}
+
+	kc := keycloak.New(publicURL, admin, adminPass)
+	realmExists, clientExists, userExists := false, false, false
+	if o.dryRun {
+		if exists, err := kc.RealmExists(ctx, o.realm); err == nil {
+			realmExists = exists
+			if exists {
+				if rep, err := kc.ClientByID(ctx, o.realm, o.clientID); err == nil && rep != nil {
+					clientExists = true
+				}
+				if user, err := kc.UserByUsername(ctx, o.realm, o.cocoUser); err == nil && user != nil {
+					userExists = true
+				}
+			}
+		}
+	} else {
+		realmExists, err = kc.RealmExists(ctx, o.realm)
+		if err != nil {
+			return fmt.Errorf("read realm: %w", err)
+		}
+		if realmExists {
+			rep, err := kc.ClientByID(ctx, o.realm, o.clientID)
+			if err != nil {
+				return fmt.Errorf("read client: %w", err)
+			}
+			clientExists = rep != nil
+			user, err := kc.UserByUsername(ctx, o.realm, o.cocoUser)
+			if err != nil {
+				return fmt.Errorf("read seed user: %w", err)
+			}
+			userExists = user != nil
+		}
+	}
+
+	keepSecret := clientExists && !o.rotateSecret
+	if keepSecret {
+		// The existing secret always wins; --client-secret only supplies a
+		// value when the client is created.
+		o.clientSecret, err = kc.ClientSecret(ctx, o.realm, o.clientID)
+		if err != nil {
+			return fmt.Errorf("read client secret: %w", err)
+		}
+	} else if o.clientSecret == "" {
+		o.clientSecret, err = randomToken(32)
+		if err != nil {
+			return err
+		}
+	}
+
+	keepPassword := userExists && !o.resetCoco && o.cocoPass == ""
+	if keepPassword && !a.Yes && canPrompt(cmd.InOrStdin()) {
+		reset, err := promptConfirm(cmd, fmt.Sprintf("Reset password for %s?", o.cocoUser), false)
+		if err != nil {
+			return err
+		}
+		keepPassword = !reset
+	}
+	resetPassword := !keepPassword
+	if resetPassword && o.cocoPass == "" {
+		o.cocoPass, err = randomToken(24)
+		if err != nil {
+			return err
+		}
+	}
+	if keepPassword {
+		// The script ignores this value, but it still needs a non-empty one.
+		o.cocoPass, err = randomToken(24)
+		if err != nil {
+			return err
+		}
+	}
+
+	args := []string{
+		"--realm", o.realm,
+		"--origin", origin,
+		"--client-id", o.clientID,
+		"--client-secret", o.clientSecret,
+		"--coco-username", o.cocoUser,
+		"--coco-password", o.cocoPass,
+		"--quiet",
+	}
+	if keepSecret {
+		args = append(args, "--keep-secret")
+	}
+	if keepPassword {
+		args = append(args, "--keep-password")
+	}
+	r := &scaffold.Runner{DryRun: o.dryRun, Stdout: io.Discard, Stderr: cmd.ErrOrStderr()}
+	if err := r.Script(ws.Portal.Dir, "./scripts/create-realm.sh", args...); err != nil {
+		return fmt.Errorf("configure realm: %w", err)
+	}
+
+	displayPassword := o.cocoPass
+	if keepPassword {
+		displayPassword = "********"
+	}
+	block := fmt.Sprintf(
+		"KEYCLOAK_PUBLIC_URL=%s\nKEYCLOAK_REALM=%s\nKEYCLOAK_CLIENT_ID=%s\nKEYCLOAK_CLIENT_SECRET=%s\nCOCO_USERNAME=%s\nCOCO_PASSWORD=%s\n",
+		strings.TrimRight(publicURL, "/"), o.realm, o.clientID, o.clientSecret, o.cocoUser, displayPassword,
+	)
+	out := cmd.OutOrStdout()
+	if o.printEnv {
+		fmt.Fprint(out, block)
+		return nil
+	}
+	verb := "Configured"
+	if o.dryRun {
+		verb = "Would configure"
+	}
+	fmt.Fprintln(out, title("Keycloak realm"))
+	fmt.Fprintf(out, "%s %s (%s) for %s.\n\n", verb, o.realm, o.clientID, origin)
+	fmt.Fprintf(out, "Realm:  %s\n", existsLabel(realmExists, "created"))
+	fmt.Fprintf(out, "Client: %s\n", existsLabel(clientExists, "created"))
+	fmt.Fprintf(out, "User:   %s\n\n", userLabel(userExists, resetPassword))
+	fmt.Fprint(out, block)
+	if resetPassword {
+		if o.species != "" {
+			portalURL, _ := ws.Portal.Get("PUBLIC_SERVER")
+			portalURL = strings.TrimRight(strings.TrimSpace(portalURL), "/")
+			if portalURL != "" {
+				fmt.Fprintln(out)
+				fmt.Fprintln(out, muted("Next, on the species server:"))
+				fmt.Fprintln(out)
+				fmt.Fprint(out, speciesCreateCommand(o.species, portalURL, origin, o.realm, o.clientID, o.clientSecret, o.cocoUser, o.cocoPass))
+			}
+		}
+	} else {
+		fmt.Fprintln(out)
+		fmt.Fprintln(out, muted("Password was not reset. Use the existing password for "+o.cocoUser+"."))
+	}
+	return nil
+}
+
+func existsLabel(existed bool, created string) string {
+	if existed {
+		return "already exists"
+	}
+	return created
+}
+
+func userLabel(existed, reset bool) string {
+	switch {
+	case !existed:
+		return "created"
+	case reset:
+		return "exists, password reset"
+	default:
+		return "exists, password unchanged"
+	}
 }
 
 func (a *App) runRealmCreate(cmd *cobra.Command, o *realmCreateOpts) error {
