@@ -251,6 +251,25 @@ func (a *App) runConfigSpecies(cmd *cobra.Command, o *configSpeciesOpts) error {
 	}
 
 	keepPassword := userExists && !o.resetCoco && o.cocoPass == ""
+
+	out := cmd.OutOrStdout()
+	if !o.printEnv {
+		clientState := foundLabel(clientExists)
+		if clientExists && o.rotateSecret {
+			clientState += "; secret will be rotated"
+		}
+		userState := foundLabel(userExists)
+		if userExists && (o.resetCoco || o.cocoPass != "") {
+			userState += "; password will be reset"
+		}
+		fmt.Fprintln(out)
+		fmt.Fprintln(out, title("Keycloak check"))
+		fmt.Fprintf(out, "Realm  %s: %s\n", o.realm, foundLabel(realmExists))
+		fmt.Fprintf(out, "Client %s: %s\n", o.clientID, clientState)
+		fmt.Fprintf(out, "User   %s: %s\n", o.cocoUser, userState)
+		fmt.Fprintln(out)
+	}
+
 	if keepPassword && !a.Yes && canPrompt(cmd.InOrStdin()) {
 		reset, err := promptConfirm(cmd, fmt.Sprintf("Reset password for %s?", o.cocoUser), false)
 		if err != nil {
@@ -301,7 +320,6 @@ func (a *App) runConfigSpecies(cmd *cobra.Command, o *configSpeciesOpts) error {
 		"KEYCLOAK_PUBLIC_URL=%s\nKEYCLOAK_REALM=%s\nKEYCLOAK_CLIENT_ID=%s\nKEYCLOAK_CLIENT_SECRET=%s\nCOCO_USERNAME=%s\nCOCO_PASSWORD=%s\n",
 		strings.TrimRight(publicURL, "/"), o.realm, o.clientID, o.clientSecret, o.cocoUser, displayPassword,
 	)
-	out := cmd.OutOrStdout()
 	if o.printEnv {
 		fmt.Fprint(out, block)
 		return nil
@@ -312,8 +330,8 @@ func (a *App) runConfigSpecies(cmd *cobra.Command, o *configSpeciesOpts) error {
 	}
 	fmt.Fprintln(out, title("Keycloak realm"))
 	fmt.Fprintf(out, "%s %s (%s) for %s.\n\n", verb, o.realm, o.clientID, origin)
-	fmt.Fprintf(out, "Realm:  %s\n", existsLabel(realmExists, "created"))
-	fmt.Fprintf(out, "Client: %s\n", existsLabel(clientExists, "created"))
+	fmt.Fprintf(out, "Realm:  %s\n", realmLabel(realmExists))
+	fmt.Fprintf(out, "Client: %s\n", clientLabel(clientExists, o.rotateSecret))
 	fmt.Fprintf(out, "User:   %s\n\n", userLabel(userExists, resetPassword))
 	fmt.Fprint(out, block)
 	if resetPassword {
@@ -334,11 +352,29 @@ func (a *App) runConfigSpecies(cmd *cobra.Command, o *configSpeciesOpts) error {
 	return nil
 }
 
-func existsLabel(existed bool, created string) string {
+func foundLabel(existed bool) string {
 	if existed {
 		return "already exists"
 	}
-	return created
+	return "missing; will be created"
+}
+
+func realmLabel(existed bool) string {
+	if existed {
+		return "already exists, skipped"
+	}
+	return "created"
+}
+
+func clientLabel(existed, rotate bool) string {
+	switch {
+	case !existed:
+		return "created"
+	case rotate:
+		return "already exists, secret rotated"
+	default:
+		return "already exists, secret kept"
+	}
 }
 
 func userLabel(existed, reset bool) string {

@@ -62,11 +62,26 @@ func TestUserLabel(t *testing.T) {
 			t.Errorf("userLabel(%v, %v) = %q, want %q", tc.existed, tc.reset, got, tc.want)
 		}
 	}
-	if got := existsLabel(true, "created"); got != "already exists" {
-		t.Errorf("existsLabel(true) = %q", got)
+	if got := foundLabel(true); got != "already exists" {
+		t.Errorf("foundLabel(true) = %q", got)
 	}
-	if got := existsLabel(false, "created"); got != "created" {
-		t.Errorf("existsLabel(false) = %q", got)
+	if got := foundLabel(false); got != "missing; will be created" {
+		t.Errorf("foundLabel(false) = %q", got)
+	}
+	if got := realmLabel(true); got != "already exists, skipped" {
+		t.Errorf("realmLabel(true) = %q", got)
+	}
+	if got := realmLabel(false); got != "created" {
+		t.Errorf("realmLabel(false) = %q", got)
+	}
+	if got := clientLabel(false, false); got != "created" {
+		t.Errorf("clientLabel(false) = %q", got)
+	}
+	if got := clientLabel(true, false); got != "already exists, secret kept" {
+		t.Errorf("clientLabel(true, false) = %q", got)
+	}
+	if got := clientLabel(true, true); got != "already exists, secret rotated" {
+		t.Errorf("clientLabel(true, true) = %q", got)
 	}
 }
 
