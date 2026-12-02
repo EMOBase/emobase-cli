@@ -120,6 +120,23 @@ func promptRequired(cmd *cobra.Command, label, example string) (string, error) {
 	}
 }
 
+// promptPassword reads a value without echoing it. An empty value means the
+// caller should generate one.
+func promptPassword(cmd *cobra.Command, label string) (string, error) {
+	in, ok := cmd.InOrStdin().(*os.File)
+	if !ok || !canPrompt(in) {
+		return "", fmt.Errorf("cannot ask %q: stdin is not a terminal", label)
+	}
+	out := cmd.ErrOrStderr()
+	fmt.Fprintf(out, "%s: ", label)
+	value, err := term.ReadPassword(in.Fd())
+	fmt.Fprintln(out)
+	if err != nil {
+		return "", err
+	}
+	return string(value), nil
+}
+
 // promptConfirm asks a yes/no question.
 func promptConfirm(cmd *cobra.Command, label string, def bool) (bool, error) {
 	if !canPrompt(cmd.InOrStdin()) {

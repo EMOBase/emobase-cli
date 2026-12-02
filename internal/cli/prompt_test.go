@@ -56,6 +56,13 @@ func TestPromptKeepsExplicitValue(t *testing.T) {
 	}
 }
 
+func TestPromptPasswordRefusesNonTerminal(t *testing.T) {
+	cmd := newTestCommand()
+	if _, err := promptPassword(cmd, "Password"); err == nil {
+		t.Fatal("expected an error for a non-terminal reader")
+	}
+}
+
 func TestCanPromptRejectsBuffers(t *testing.T) {
 	if canPrompt(new(bytes.Buffer)) {
 		t.Fatal("a buffer is not a terminal")

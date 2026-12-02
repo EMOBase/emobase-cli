@@ -91,7 +91,8 @@ func (a *App) keycloakConfigSpeciesCmd() *cobra.Command {
 		Long: `Check a species' Keycloak setup and make it correct. It asks for the
 realm, client, origin and seed user, then creates whatever is missing. An
 existing client keeps its secret and gains the origin when needed. For an
-existing user it asks whether to reset the password. If you decline,
+existing user it asks whether to reset the password. When resetting, enter a
+new password or leave it empty to generate one. If you decline,
 COCO_PASSWORD is printed as ********.
 
 The species origin is required: this command runs on the portal host and does
@@ -275,7 +276,13 @@ func (a *App) runConfigSpecies(cmd *cobra.Command, o *configSpeciesOpts) error {
 		if err != nil {
 			return err
 		}
-		keepPassword = !reset
+		if reset {
+			keepPassword = false
+			o.cocoPass, err = promptPassword(cmd, fmt.Sprintf("New password for %s (leave empty to generate)", o.cocoUser))
+			if err != nil {
+				return err
+			}
+		}
 	}
 	resetPassword := !keepPassword
 	if resetPassword && o.cocoPass == "" {
