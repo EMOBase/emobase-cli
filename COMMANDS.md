@@ -128,18 +128,20 @@ another server, or when you want the realm explicitly; a same-host
 
 ```bash
 emobase keycloak realm create --species Tcas
-emobase keycloak realm credentials --species Tcas --reset-coco-password
+emobase keycloak realm credentials --origin https://tcas.example.org
 emobase keycloak realm add-origin \
   --realm emobase-portal \
   --client-id emobase-portal-client \
   --origin https://tcas.example.org
 ```
 
-`realm credentials` is for an existing realm. It reads the client secret,
-optionally adds the species origin, resets the `coco` seed password and prints
-the same `.env` block and `emobase create species` command as `realm create`.
-`--reset-coco-password` changes that login; use `--coco-password '<value>'` to
-set a specific password instead.
+`realm credentials` is for an existing realm. It lists realms, then clients,
+then users; use the arrow keys to choose. It asks whether to reset the selected
+user's password, then prints the same `.env` block and `emobase create species`
+command as `realm create`. If you decline the reset, `COCO_PASSWORD` is shown as
+`********`. Flags (`--realm`, `--client-id`, `--coco-username`,
+`--coco-password`, `--reset-coco-password`) skip the corresponding prompt for
+automation.
 
 Realm ownership, the same-host and remote flows, defaults, `--print-env`, and
 `--rotate-secret` are covered in

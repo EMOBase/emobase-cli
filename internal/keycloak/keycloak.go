@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"time"
 )
@@ -168,6 +169,60 @@ func (c *Client) ResetUserPassword(ctx context.Context, realm, username, passwor
 		url.PathEscape(realm), url.PathEscape(user.ID))
 	_, err = c.adminDo(ctx, http.MethodPut, path, body, nil)
 	return err
+}
+
+// Realms lists the realm names visible to the admin account.
+func (c *Client) Realms(ctx context.Context) ([]string, error) {
+	var reps []struct {
+		Realm string `json:"realm"`
+	}
+	if _, err := c.adminDo(ctx, http.MethodGet, "/admin/realms", nil, &reps); err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(reps))
+	for _, rep := range reps {
+		if strings.TrimSpace(rep.Realm) != "" {
+			names = append(names, rep.Realm)
+		}
+	}
+	sort.Strings(names)
+	return names, nil
+}
+
+// ClientSummary is the client list entry used by interactive selection.
+type ClientSummary struct {
+	ID       string `json:"id"`
+	ClientID string `json:"clientId"`
+}
+
+// Clients lists a realm's clients.
+func (c *Client) Clients(ctx context.Context, realm string) ([]ClientSummary, error) {
+	var reps []ClientSummary
+	path := fmt.Sprintf("/admin/realms/%s/clients?briefRepresentation=true&max=1000",
+		url.PathEscape(realm))
+	if _, err := c.adminDo(ctx, http.MethodGet, path, nil, &reps); err != nil {
+		return nil, err
+	}
+	sort.Slice(reps, func(i, j int) bool { return reps[i].ClientID < reps[j].ClientID })
+	return reps, nil
+}
+
+// UserSummary is the user list entry used by interactive selection.
+type UserSummary struct {
+	ID       string `json:"id"`
+	Username string `json:"username"`
+}
+
+// Users lists a realm's users.
+func (c *Client) Users(ctx context.Context, realm string) ([]UserSummary, error) {
+	var reps []UserSummary
+	path := fmt.Sprintf("/admin/realms/%s/users?briefRepresentation=true&max=1000",
+		url.PathEscape(realm))
+	if _, err := c.adminDo(ctx, http.MethodGet, path, nil, &reps); err != nil {
+		return nil, err
+	}
+	sort.Slice(reps, func(i, j int) bool { return reps[i].Username < reps[j].Username })
+	return reps, nil
 }
 
 // ClientRep is the Keycloak client representation we care about.

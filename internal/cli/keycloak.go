@@ -87,24 +87,27 @@ func (a *App) keycloakRealmCredentialsCmd() *cobra.Command {
 	o := &realmCredentialsOpts{}
 	cmd := &cobra.Command{
 		Use:   "credentials",
-		Short: "Print an existing realm's client and a working seed password",
-		Long: `Read an existing realm's client secret and print the block a species
-migration needs. Keycloak cannot reveal the current seed password, so this
-command sets a new one: pass --coco-password, or --reset-coco-password to
-generate one.`,
+		Short: "List realms, clients and users, then print their credentials",
+		Long: `List realms, then clients, then users with the arrow keys. Read the
+selected client's secret, ask whether to reset the seed password, and print
+the block a species or migration needs. If you decline the reset,
+COCO_PASSWORD is printed as ********.
+
+Use --realm, --client-id or --coco-username to skip a selection step. Use
+--coco-password or --reset-coco-password for unattended runs.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return a.runRealmCredentials(cmd, o)
 		},
 	}
 	f := cmd.Flags()
-	f.StringVar(&o.species, "species", "", "species code used for default realm, origin and client names")
-	f.StringVar(&o.realm, "realm", "", "realm name (default: emobase-<species>)")
-	f.StringVar(&o.clientID, "client-id", "", "client ID (default: <realm>-client)")
-	f.StringVar(&o.origin, "origin", "", "species origin to allow (default from the species .env or realm)")
-	f.StringVar(&o.cocoUser, "coco-username", "", "seed user name (default coco)")
-	f.StringVar(&o.cocoPass, "coco-password", "", "set this seed password instead of generating one")
-	f.BoolVar(&o.resetCoco, "reset-coco-password", false, "generate and set a new seed password")
+	f.StringVar(&o.species, "species", "", "species code used for the origin and preselection")
+	f.StringVar(&o.realm, "realm", "", "realm (skips the realm selection)")
+	f.StringVar(&o.clientID, "client-id", "", "client ID (skips the client selection)")
+	f.StringVar(&o.origin, "origin", "", "species origin to allow (default from the species .env)")
+	f.StringVar(&o.cocoUser, "coco-username", "", "seed user (skips the user selection)")
+	f.StringVar(&o.cocoPass, "coco-password", "", "set this seed password without asking")
+	f.BoolVar(&o.resetCoco, "reset-coco-password", false, "skip the question and generate a new seed password")
 	f.BoolVar(&o.printEnv, "print-env", false, "print only the .env block")
 	return cmd
 }
@@ -145,33 +148,90 @@ func (a *App) runRealmCredentials(cmd *cobra.Command, o *realmCredentialsOpts) e
 			originDefault = speciesOrigin(publicURL, slug)
 		}
 	}
+
+	kc := keycloak.New(publicURL, admin, adminPass)
+
 	if o.realm == "" {
-		o.realm = realmDefault
-	}
-	if o.realm == "" {
-		return fmt.Errorf("--realm or --species is required")
+		realms, err := kc.Realms(ctx)
+		if err != nil {
+			return fmt.Errorf("list realms: %w", err)
+		}
+		if len(realms) == 0 {
+			return fmt.Errorf("no realms found")
+		}
+		def := 0
+		for i, realm := range realms {
+			if realm == realmDefault {
+				def = i
+				break
+			}
+		}
+		idx, err := promptSelect(cmd, "Realm", realms, def)
+		if err != nil {
+			return err
+		}
+		o.realm = realms[idx]
 	}
 	if !validKeycloakName(o.realm) {
 		return fmt.Errorf("invalid realm name %q", o.realm)
 	}
+
 	if o.clientID == "" {
-		o.clientID = o.realm + "-client"
+		clients, err := kc.Clients(ctx, o.realm)
+		if err != nil {
+			return fmt.Errorf("list clients: %w", err)
+		}
+		if len(clients) == 0 {
+			return fmt.Errorf("no clients in realm %q", o.realm)
+		}
+		def := 0
+		want := o.realm + "-client"
+		for i, client := range clients {
+			if client.ClientID == want {
+				def = i
+				break
+			}
+		}
+		names := make([]string, len(clients))
+		for i, client := range clients {
+			names[i] = client.ClientID
+		}
+		idx, err := promptSelect(cmd, "Client", names, def)
+		if err != nil {
+			return err
+		}
+		o.clientID = clients[idx].ClientID
 	}
 	if !validKeycloakName(o.clientID) {
 		return fmt.Errorf("invalid client ID %q", o.clientID)
 	}
+
 	if o.cocoUser == "" {
-		o.cocoUser = "coco"
-	}
-	if o.cocoPass == "" && !o.resetCoco {
-		return fmt.Errorf("Keycloak cannot reveal the current %s password; pass --coco-password or --reset-coco-password", o.cocoUser)
-	}
-	if o.cocoPass == "" {
-		o.cocoPass, err = randomToken(24)
+		users, err := kc.Users(ctx, o.realm)
+		if err != nil {
+			return fmt.Errorf("list users: %w", err)
+		}
+		if len(users) == 0 {
+			return fmt.Errorf("no users in realm %q", o.realm)
+		}
+		def := 0
+		for i, user := range users {
+			if user.Username == "coco" {
+				def = i
+				break
+			}
+		}
+		names := make([]string, len(users))
+		for i, user := range users {
+			names[i] = user.Username
+		}
+		idx, err := promptSelect(cmd, "User", names, def)
 		if err != nil {
 			return err
 		}
+		o.cocoUser = users[idx].Username
 	}
+
 	if o.origin == "" {
 		o.origin = originDefault
 	}
@@ -182,24 +242,49 @@ func (a *App) runRealmCredentials(cmd *cobra.Command, o *realmCredentialsOpts) e
 			return fmt.Errorf("species origin: %w", err)
 		}
 	}
-
-	kc := keycloak.New(publicURL, admin, adminPass)
 	if origin != "" {
 		if _, err := kc.AddRedirectURI(ctx, o.realm, o.clientID, origin); err != nil {
 			return fmt.Errorf("update client origin: %w", err)
 		}
 	}
+
 	secret, err := kc.ClientSecret(ctx, o.realm, o.clientID)
 	if err != nil {
 		return fmt.Errorf("read client secret: %w", err)
 	}
-	if err := kc.ResetUserPassword(ctx, o.realm, o.cocoUser, o.cocoPass); err != nil {
-		return fmt.Errorf("reset seed password: %w", err)
+
+	resetPassword := o.cocoPass != ""
+	if o.cocoPass == "" && o.resetCoco {
+		o.cocoPass, err = randomToken(24)
+		if err != nil {
+			return err
+		}
+		resetPassword = true
+	}
+	if !resetPassword {
+		yes, err := promptConfirm(cmd, fmt.Sprintf("Reset password for %s?", o.cocoUser), false)
+		if err != nil {
+			return err
+		}
+		if yes {
+			o.cocoPass, err = randomToken(24)
+			if err != nil {
+				return err
+			}
+			resetPassword = true
+		}
+	}
+	displayPassword := "********"
+	if resetPassword {
+		if err := kc.ResetUserPassword(ctx, o.realm, o.cocoUser, o.cocoPass); err != nil {
+			return fmt.Errorf("reset seed password: %w", err)
+		}
+		displayPassword = o.cocoPass
 	}
 
 	block := fmt.Sprintf(
 		"KEYCLOAK_PUBLIC_URL=%s\nKEYCLOAK_REALM=%s\nKEYCLOAK_CLIENT_ID=%s\nKEYCLOAK_CLIENT_SECRET=%s\nCOCO_USERNAME=%s\nCOCO_PASSWORD=%s\n",
-		strings.TrimRight(publicURL, "/"), o.realm, o.clientID, secret, o.cocoUser, o.cocoPass,
+		strings.TrimRight(publicURL, "/"), o.realm, o.clientID, secret, o.cocoUser, displayPassword,
 	)
 	out := cmd.OutOrStdout()
 	if o.printEnv {
@@ -209,15 +294,20 @@ func (a *App) runRealmCredentials(cmd *cobra.Command, o *realmCredentialsOpts) e
 	fmt.Fprintln(out, title("Keycloak credentials"))
 	fmt.Fprintf(out, "Realm %s (%s) is ready.\n\n", o.realm, o.clientID)
 	fmt.Fprint(out, block)
-	if o.species != "" && origin != "" {
-		portalURL, _ := ws.Portal.Get("PUBLIC_SERVER")
-		portalURL = strings.TrimRight(strings.TrimSpace(portalURL), "/")
-		if portalURL != "" {
-			fmt.Fprintln(out)
-			fmt.Fprintln(out, muted("Next, on the species server:"))
-			fmt.Fprintln(out)
-			fmt.Fprint(out, speciesCreateCommand(o.species, portalURL, origin, o.realm, o.clientID, secret, o.cocoUser, o.cocoPass))
+	if resetPassword {
+		if o.species != "" && origin != "" {
+			portalURL, _ := ws.Portal.Get("PUBLIC_SERVER")
+			portalURL = strings.TrimRight(strings.TrimSpace(portalURL), "/")
+			if portalURL != "" {
+				fmt.Fprintln(out)
+				fmt.Fprintln(out, muted("Next, on the species server:"))
+				fmt.Fprintln(out)
+				fmt.Fprint(out, speciesCreateCommand(o.species, portalURL, origin, o.realm, o.clientID, secret, o.cocoUser, o.cocoPass))
+			}
 		}
+	} else {
+		fmt.Fprintln(out)
+		fmt.Fprintln(out, muted("Password was not reset. Use the existing password for "+o.cocoUser+"."))
 	}
 	return nil
 }

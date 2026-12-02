@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -62,6 +63,47 @@ func TestResetUserPassword(t *testing.T) {
 	}
 	if reset["type"] != "password" || reset["value"] != "new-pass" || reset["temporary"] != false {
 		t.Fatalf("reset body = %#v", reset)
+	}
+}
+
+func TestLists(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/realms/master/protocol/openid-connect/token":
+			_, _ = w.Write([]byte(`{"access_token":"token","expires_in":300}`))
+		case "/admin/realms":
+			_, _ = w.Write([]byte(`[{"realm":"master"},{"realm":"ibb"}]`))
+		case "/admin/realms/ibb/clients":
+			_, _ = w.Write([]byte(`[{"id":"b","clientId":"z-client"},{"id":"a","clientId":"a-client"}]`))
+		case "/admin/realms/ibb/users":
+			_, _ = w.Write([]byte(`[{"id":"u2","username":"zeta"},{"id":"u1","username":"coco"}]`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	kc := New(srv.URL, "admin", "pass")
+	realms, err := kc.Realms(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(realms, ",") != "ibb,master" {
+		t.Fatalf("realms = %v", realms)
+	}
+	clients, err := kc.Clients(t.Context(), "ibb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(clients) != 2 || clients[0].ClientID != "a-client" {
+		t.Fatalf("clients = %#v", clients)
+	}
+	users, err := kc.Users(t.Context(), "ibb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(users) != 2 || users[0].Username != "coco" {
+		t.Fatalf("users = %#v", users)
 	}
 }
 

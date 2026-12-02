@@ -149,11 +149,130 @@ func promptConfirm(cmd *cobra.Command, label string, def bool) (bool, error) {
 	}
 }
 
+// promptSelect asks the user to choose one item with the arrow keys. On a
+// non-terminal stdin it falls back to the numbered promptChoice.
+func promptSelect(cmd *cobra.Command, label string, items []string, def int) (int, error) {
+	if len(items) == 0 {
+		return 0, fmt.Errorf("no %s available", label)
+	}
+	if def < 0 || def >= len(items) {
+		def = 0
+	}
+	in, ok := cmd.InOrStdin().(*os.File)
+	if !ok || !canPrompt(in) {
+		idx, err := chooseNumbered(cmd, label, items, def+1)
+		return idx - 1, err
+	}
+	state, err := term.MakeRaw(in.Fd())
+	if err != nil {
+		idx, err := chooseNumbered(cmd, label, items, def+1)
+		return idx - 1, err
+	}
+	defer func() { _ = term.Restore(in.Fd(), state) }()
+
+	out := cmd.ErrOrStderr()
+	selected := def
+	render := func() {
+		for i, item := range items {
+			marker := "  "
+			if i == selected {
+				marker = "> "
+			}
+			fmt.Fprintf(out, "%s%s\r\n", marker, item)
+		}
+	}
+
+	fmt.Fprintf(out, "%s\r\n", label)
+	render()
+	for {
+		key, err := readSelectKey(in)
+		if err != nil {
+			return 0, err
+		}
+		switch key {
+		case "up":
+			if selected == 0 {
+				selected = len(items) - 1
+			} else {
+				selected--
+			}
+		case "down":
+			if selected == len(items)-1 {
+				selected = 0
+			} else {
+				selected++
+			}
+		case "enter":
+			fmt.Fprint(out, "\r\n")
+			return selected, nil
+		case "interrupt":
+			fmt.Fprint(out, "\r\n")
+			return 0, fmt.Errorf("cancelled")
+		default:
+			continue
+		}
+		fmt.Fprintf(out, "\x1b[%dA", len(items))
+		render()
+	}
+}
+
+// readSelectKey reads one arrow/enter key from a terminal in raw mode.
+func readSelectKey(in *os.File) (string, error) {
+	buf := make([]byte, 1)
+	read := func() (byte, error) {
+		n, err := in.Read(buf)
+		if n == 0 {
+			return 0, err
+		}
+		return buf[0], err
+	}
+
+	b, err := read()
+	if err != nil {
+		return "", err
+	}
+	switch b {
+	case 0x03: // Ctrl-C in raw mode
+		return "interrupt", nil
+	case '\r', '\n':
+		return "enter", nil
+	case 'k':
+		return "up", nil
+	case 'j':
+		return "down", nil
+	case 0x1b:
+		next, err := read()
+		if err != nil {
+			return "", err
+		}
+		if next != '[' && next != 'O' {
+			return "", nil
+		}
+		code, err := read()
+		if err != nil {
+			return "", err
+		}
+		switch code {
+		case 'A':
+			return "up", nil
+		case 'B':
+			return "down", nil
+		}
+	}
+	return "", nil
+}
+
 // promptChoice asks the user to choose one numbered item.
 func promptChoice(cmd *cobra.Command, label string, items []string, def int) (int, error) {
 	if !canPrompt(cmd.InOrStdin()) {
 		return 0, fmt.Errorf("cannot ask %q: stdin is not a terminal", label)
 	}
+	return chooseNumbered(cmd, label, items, def)
+}
+
+// chooseNumbered is the line-oriented selector used when arrow keys are not
+// available (pipes and tests).
+func chooseNumbered(cmd *cobra.Command, label string, items []string, def int) (int, error) {
 	out := cmd.ErrOrStderr()
 	for {
 		fmt.Fprintln(out, label)
