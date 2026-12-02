@@ -5,7 +5,6 @@ import (
 	"encoding/base64"
 	"fmt"
 	"io"
-	"net/url"
 	"strings"
 
 	"github.com/EMOBase/emobase-cli/internal/keycloak"
@@ -55,19 +54,20 @@ portal host, then print the block a species .env needs and a ready-to-run
 'emobase create species' command for the species server.
 
 The client secret and seed password are generated; they are never prompted.
-Use --client-secret or --coco-password only when another system must supply
-them. For normal setup and for an existing realm, use
-'emobase keycloak config-species <species>': it creates what is missing and
-keeps the existing client secret and seed password.`,
+The species origin is required: Keycloak commands run on the portal host and do
+not read a local species checkout. Use --client-secret or --coco-password only
+when another system must supply them. For normal setup and for an existing
+realm, use 'emobase keycloak config-species <species>': it creates what is
+missing and keeps the existing client secret and seed password.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return a.runRealmCreate(cmd, o)
 		},
 	}
 	f := cmd.Flags()
-	f.StringVar(&o.species, "species", "", "species code used for default realm, origin and client names")
+	f.StringVar(&o.species, "species", "", "species code used for default realm and client names")
 	f.StringVar(&o.realm, "realm", "", "realm name (default: emobase-<species>)")
-	f.StringVar(&o.origin, "origin", "", "browser origin, for example https://tcas.example.org")
+	f.StringVar(&o.origin, "origin", "", "species public URL (required)")
 	f.StringVar(&o.clientID, "client-id", "", "client ID (default: <realm>-client)")
 	f.StringVar(&o.clientSecret, "client-secret", "", "client secret (generated when omitted)")
 	f.StringVar(&o.cocoUser, "coco-username", "", "seed user name (default coco)")
@@ -94,8 +94,9 @@ existing client keeps its secret and gains the origin when needed. For an
 existing user it asks whether to reset the password. If you decline,
 COCO_PASSWORD is printed as ********.
 
-Use this for both a new and an existing installation. 'realm create' is only for
-a realm that must not exist yet.`,
+The species origin is required: this command runs on the portal host and does
+not read a local species checkout. Use it for both a new and an existing
+installation. 'realm create' is only for a realm that must not exist yet.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			o.species = args[0]
@@ -105,7 +106,7 @@ a realm that must not exist yet.`,
 	f := cmd.Flags()
 	f.StringVar(&o.realm, "realm", "", "realm name (default: emobase-<species>)")
 	f.StringVar(&o.clientID, "client-id", "", "client ID (default: <realm>-client)")
-	f.StringVar(&o.origin, "origin", "", "browser origin, for example https://tcas.example.org")
+	f.StringVar(&o.origin, "origin", "", "species public URL (required)")
 	f.StringVar(&o.cocoUser, "coco-username", "", "seed user name (default coco)")
 	f.StringVar(&o.cocoPass, "coco-password", "", "set this seed password without asking")
 	f.BoolVar(&o.resetCoco, "reset-coco-password", false, "generate a new seed password instead of asking")
@@ -137,19 +138,13 @@ func (a *App) runConfigSpecies(cmd *cobra.Command, o *configSpeciesOpts) error {
 		return fmt.Errorf("%s has no KEYCLOAK_ADMIN / KEYCLOAK_ADMIN_PASSWORD", ws.Portal.EnvPath)
 	}
 
-	realmDefault, originDefault := "", ""
+	realmDefault := ""
 	if o.species != "" {
 		slug := speciesSlug(o.species)
 		if slug == "" {
 			return fmt.Errorf("invalid species code %q", o.species)
 		}
 		realmDefault = "emobase-" + slug
-		if sp := ws.FindSpecies(o.species); sp != nil {
-			originDefault, _ = sp.Get("PUBLIC_SERVER")
-		}
-		if originDefault == "" {
-			originDefault = speciesOrigin(publicURL, slug)
-		}
 	}
 
 	if o.realm == "" {
@@ -183,20 +178,14 @@ func (a *App) runConfigSpecies(cmd *cobra.Command, o *configSpeciesOpts) error {
 		return fmt.Errorf("invalid client ID %q", o.clientID)
 	}
 	if o.origin == "" {
-		switch {
-		case a.Yes && originDefault != "":
-			o.origin = originDefault
-		case originDefault != "":
-			if err := prompt(cmd, "Species origin", originDefault, &o.origin); err != nil {
-				return err
-			}
-		default:
-			value, err := promptRequired(cmd, "Species origin", "https://tcas.example.org")
-			if err != nil {
-				return err
-			}
-			o.origin = value
+		if a.Yes {
+			return fmt.Errorf("--origin is required with --yes; Keycloak commands do not read a species checkout")
 		}
+		value, err := promptRequired(cmd, "Species origin", "https://tcas.example.org")
+		if err != nil {
+			return err
+		}
+		o.origin = value
 	}
 	origin, err := normalizeOrigin(o.origin)
 	if err != nil {
@@ -380,19 +369,13 @@ func (a *App) runRealmCreate(cmd *cobra.Command, o *realmCreateOpts) error {
 		return fmt.Errorf("%s has no KEYCLOAK_PUBLIC_URL", ws.Portal.EnvPath)
 	}
 
-	realmDefault, originDefault := "", ""
+	realmDefault := ""
 	if o.species != "" {
 		slug := speciesSlug(o.species)
 		if slug == "" {
 			return fmt.Errorf("invalid species code %q", o.species)
 		}
 		realmDefault = "emobase-" + slug
-		if sp := ws.FindSpecies(o.species); sp != nil {
-			originDefault, _ = sp.Get("PUBLIC_SERVER")
-		}
-		if originDefault == "" {
-			originDefault = speciesOrigin(publicURL, slug)
-		}
 	}
 
 	if o.realm == "" {
@@ -418,21 +401,13 @@ func (a *App) runRealmCreate(cmd *cobra.Command, o *realmCreateOpts) error {
 	}
 	if o.origin == "" {
 		if a.Yes {
-			o.origin = originDefault
-		} else if originDefault != "" {
-			if err := prompt(cmd, "Species origin", originDefault, &o.origin); err != nil {
-				return err
-			}
-		} else {
-			value, err := promptRequired(cmd, "Species origin", "https://tcas.example.org")
-			if err != nil {
-				return err
-			}
-			o.origin = value
+			return fmt.Errorf("--origin is required with --yes; Keycloak commands do not read a species checkout")
 		}
-	}
-	if o.origin == "" {
-		return fmt.Errorf("--origin is required when it cannot be derived from --species")
+		value, err := promptRequired(cmd, "Species origin", "https://tcas.example.org")
+		if err != nil {
+			return err
+		}
+		o.origin = value
 	}
 	origin, err := normalizeOrigin(o.origin)
 	if err != nil {
@@ -659,23 +634,6 @@ func validKeycloakName(value string) bool {
 		return false
 	}
 	return true
-}
-
-// speciesOrigin derives the conventional <species>.<portal-host> origin.
-func speciesOrigin(portalURL, slug string) string {
-	u, err := url.Parse(portalURL)
-	if err != nil || u.Hostname() == "" {
-		return ""
-	}
-	scheme := u.Scheme
-	if scheme == "" {
-		scheme = "https"
-	}
-	host := slug + "." + u.Hostname()
-	if port := u.Port(); port != "" {
-		host += ":" + port
-	}
-	return scheme + "://" + host
 }
 
 func randomToken(length int) (string, error) {

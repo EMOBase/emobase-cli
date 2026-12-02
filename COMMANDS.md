@@ -128,22 +128,25 @@ server; it checks what exists and creates only what is missing. A same-host
 `create species` generates the credentials and `bootstrap` creates the realm.
 
 ```bash
-emobase keycloak config-species Tcas
+emobase keycloak config-species Tcas --origin https://tcas.example.org
 emobase keycloak realm add-origin \
   --realm emobase-portal \
   --client-id emobase-portal-client \
   --origin https://tcas.example.org
 ```
 
-`config-species` asks for the realm, client, species origin and seed user. It
-creates a missing realm, client or user; an existing client keeps its secret and
-gains the origin when needed. For an existing user it asks whether to reset the
-password. It prints the species `.env` block and a ready-to-run
-`emobase create species` command. If you decline the reset,
-`COCO_PASSWORD` is shown as `********`.
+`config-species` asks for the realm, client, species origin and seed user. The
+species origin is required and is never read from a local species checkout: run
+the command on the portal host with the species' public URL. It creates a
+missing realm, client or user; an existing client keeps its secret and gains the
+origin when needed. For an existing user it asks whether to reset the password.
+It prints the species `.env` block and a ready-to-run `emobase create species`
+command. If you decline the reset, `COCO_PASSWORD` is shown as `********`.
 
 `realm create` is only for a realm that must not exist yet. Inspect realms,
-clients and users in the portal Keycloak admin console.
+clients and users in the portal Keycloak admin console. A same-host species
+created with `emobase create species` configures its own realm; these commands
+are for remote species and explicit repair.
 
 Realm ownership, the same-host and remote flows, defaults, `--print-env`, and
 `--rotate-secret` are covered in
