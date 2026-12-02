@@ -2,7 +2,18 @@ package cli
 
 import (
 	"testing"
+
+	"github.com/spf13/cobra"
 )
+
+func TestKeycloakCommandsHavePrintCreate(t *testing.T) {
+	a := &App{}
+	for _, cmd := range []*cobra.Command{a.keycloakRealmCreateCmd(), a.keycloakConfigSpeciesCmd()} {
+		if cmd.Flags().Lookup("print-create") == nil {
+			t.Errorf("%s has no --print-create flag", cmd.Name())
+		}
+	}
+}
 
 func TestSpeciesCreateCommand(t *testing.T) {
 	got := speciesCreateCommand("Tcas", "https://emobase.test", "https://tcas.emobase.test",

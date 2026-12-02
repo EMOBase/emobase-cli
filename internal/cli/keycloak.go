@@ -41,7 +41,7 @@ func (a *App) keycloakRealmCmd() *cobra.Command {
 
 type realmCreateOpts struct {
 	species, realm, origin, clientID, clientSecret, cocoUser, cocoPass string
-	rotateSecret, printEnv, dryRun                                     bool
+	rotateSecret, printEnv, printCreate, dryRun                        bool
 }
 
 func (a *App) keycloakRealmCreateCmd() *cobra.Command {
@@ -50,8 +50,8 @@ func (a *App) keycloakRealmCreateCmd() *cobra.Command {
 		Use:   "create",
 		Short: "Create a realm and a client for a site",
 		Long: `Create a Keycloak realm, a confidential client and a seed user on the
-portal host, then print the block a species .env needs and a ready-to-run
-'emobase create species' command for the species server.
+portal host, then print the block a species .env needs. With --print-create it
+also prints a ready-to-run 'emobase create species' command.
 
 The client secret and seed password are generated; they are never prompted.
 The species origin is required: Keycloak commands run on the portal host and do
@@ -74,13 +74,14 @@ missing and keeps the existing client secret and seed password.`,
 	f.StringVar(&o.cocoPass, "coco-password", "", "seed password (generated when omitted)")
 	f.BoolVar(&o.rotateSecret, "rotate-secret", false, "allow an existing realm and replace its client secret")
 	f.BoolVar(&o.printEnv, "print-env", false, "print only the .env block")
+	f.BoolVar(&o.printCreate, "print-create", false, "print a ready-to-run emobase create species command")
 	f.BoolVar(&o.dryRun, "dry-run", false, "print the commands without changing Keycloak")
 	return cmd
 }
 
 type configSpeciesOpts struct {
 	species, realm, origin, clientID, clientSecret, cocoUser, cocoPass string
-	resetCoco, rotateSecret, printEnv, dryRun                          bool
+	resetCoco, rotateSecret, printEnv, printCreate, dryRun             bool
 }
 
 func (a *App) keycloakConfigSpeciesCmd() *cobra.Command {
@@ -97,7 +98,9 @@ COCO_PASSWORD is printed as ********.
 
 The species origin is required: this command runs on the portal host and does
 not read a local species checkout. Use it for both a new and an existing
-installation. 'realm create' is only for a realm that must not exist yet.`,
+installation. 'realm create' is only for a realm that must not exist yet. With
+--print-create, it also prints a ready-to-run 'emobase create species'
+command.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			o.species = args[0]
@@ -113,6 +116,7 @@ installation. 'realm create' is only for a realm that must not exist yet.`,
 	f.BoolVar(&o.resetCoco, "reset-coco-password", false, "generate a new seed password instead of asking")
 	f.BoolVar(&o.rotateSecret, "rotate-secret", false, "replace the secret of an existing client")
 	f.BoolVar(&o.printEnv, "print-env", false, "print only the .env block")
+	f.BoolVar(&o.printCreate, "print-create", false, "print a ready-to-run emobase create species command")
 	f.BoolVar(&o.dryRun, "dry-run", false, "print the commands without changing Keycloak")
 	return cmd
 }
@@ -342,7 +346,7 @@ func (a *App) runConfigSpecies(cmd *cobra.Command, o *configSpeciesOpts) error {
 	fmt.Fprintf(out, "User:   %s\n\n", userLabel(userExists, resetPassword))
 	fmt.Fprint(out, block)
 	if resetPassword {
-		if o.species != "" {
+		if o.printCreate && o.species != "" {
 			portalURL, _ := ws.Portal.Get("PUBLIC_SERVER")
 			portalURL = strings.TrimRight(strings.TrimSpace(portalURL), "/")
 			if portalURL != "" {
@@ -516,7 +520,7 @@ func (a *App) runRealmCreate(cmd *cobra.Command, o *realmCreateOpts) error {
 		fmt.Fprintf(out, "Created %s (%s) for %s.\n\n", o.realm, o.clientID, origin)
 	}
 	fmt.Fprint(out, block)
-	if o.species != "" {
+	if o.printCreate && o.species != "" {
 		portalURL, _ := ws.Portal.Get("PUBLIC_SERVER")
 		portalURL = strings.TrimRight(strings.TrimSpace(portalURL), "/")
 		if portalURL != "" {

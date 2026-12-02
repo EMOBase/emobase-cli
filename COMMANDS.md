@@ -141,8 +141,9 @@ the command on the portal host with the species' public URL. It creates a
 missing realm, client or user; an existing client keeps its secret and gains the
 origin when needed. For an existing user it asks whether to reset the password;
 when resetting, enter a new password or leave it empty to generate one. It
-prints the species `.env` block and a ready-to-run `emobase create species`
-command. If you decline the reset, `COCO_PASSWORD` is shown as `********`.
+prints the species `.env` block. With `--print-create`, it also prints a
+ready-to-run `emobase create species` command. If you decline the reset,
+`COCO_PASSWORD` is shown as `********`.
 
 `realm create` is only for a realm that must not exist yet. Inspect realms,
 clients and users in the portal Keycloak admin console. A same-host species
