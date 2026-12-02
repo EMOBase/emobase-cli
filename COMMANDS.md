@@ -19,7 +19,7 @@ the first run, see [README.md](README.md).
 | `emobase species remove <ref> [--purge --yes] [--keep-dir]` | Show (or execute) teardown commands and remove the checkout |
 | `emobase create infra\|portal\|species [code]` | Ask for values, then run the repository's `init.sh`; flags and `--yes` support automation |
 | `emobase keycloak config-species <code>` | Create or repair a species' realm, client, origin and seed user (portal host only) |
-| `emobase keycloak realm create\|add-origin\|credentials` | Lower-level realm commands: explicit create, add an origin, or browse an existing realm |
+| `emobase keycloak realm create\|add-origin` | Lower-level realm commands: explicit create or add an origin |
 | `emobase sync [--dry-run]` | Create missing databases and update the portal realm origin |
 | `emobase prune [--yes]` | Remove state-owned databases and index prefixes left by deleted stacks |
 | `emobase up [--only <role\|stack>] [--pull]` | Start in dependency order |
@@ -129,7 +129,6 @@ server; it checks what exists and creates only what is missing. A same-host
 
 ```bash
 emobase keycloak config-species Tcas
-emobase keycloak realm credentials --origin https://tcas.example.org
 emobase keycloak realm add-origin \
   --realm emobase-portal \
   --client-id emobase-portal-client \
@@ -143,8 +142,8 @@ password. It prints the species `.env` block and a ready-to-run
 `emobase create species` command. If you decline the reset,
 `COCO_PASSWORD` is shown as `********`.
 
-`realm create` is only for a realm that must not exist yet. `realm credentials`
-lists realms, clients and users without changing them.
+`realm create` is only for a realm that must not exist yet. Inspect realms,
+clients and users in the portal Keycloak admin console.
 
 Realm ownership, the same-host and remote flows, defaults, `--print-env`, and
 `--rotate-secret` are covered in

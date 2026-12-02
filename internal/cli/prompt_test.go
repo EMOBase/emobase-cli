@@ -62,18 +62,18 @@ func TestCanPromptRejectsBuffers(t *testing.T) {
 	}
 }
 
-func TestPromptSelectFallsBackToNumberedChoice(t *testing.T) {
+func TestChooseNumbered(t *testing.T) {
 	cmd := newTestCommand()
 	var errBuf bytes.Buffer
 	cmd.SetErr(&errBuf)
 	cmd.SetIn(strings.NewReader("2\n"))
 
-	idx, err := promptSelect(cmd, "Realm", []string{"ibb", "master"}, 0)
+	idx, err := chooseNumbered(cmd, "Realm", []string{"ibb", "master"}, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if idx != 1 {
-		t.Fatalf("index = %d, want 1", idx)
+	if idx != 2 {
+		t.Fatalf("index = %d, want 2", idx)
 	}
 	if !strings.Contains(errBuf.String(), "1) ibb") {
 		t.Fatalf("choice list missing:\n%s", errBuf.String())
