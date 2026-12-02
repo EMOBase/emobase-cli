@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/EMOBase/emobase-cli/internal/keycloak"
 	"github.com/EMOBase/emobase-cli/internal/scaffold"
 	"github.com/EMOBase/emobase-cli/internal/ui"
 	"github.com/EMOBase/emobase-cli/internal/workspace"
@@ -35,7 +36,7 @@ func (a *App) keycloakRealmCmd() *cobra.Command {
 		Use:   "realm",
 		Short: "Manage Keycloak realms",
 	}
-	cmd.AddCommand(a.keycloakRealmCreateCmd(), a.keycloakRealmAddOriginCmd())
+	cmd.AddCommand(a.keycloakRealmCreateCmd(), a.keycloakRealmAddOriginCmd(), a.keycloakRealmCredentialsCmd())
 	return cmd
 }
 
@@ -55,8 +56,9 @@ portal host, then print the block a species .env needs and a ready-to-run
 
 The client secret and seed password are generated; they are never prompted.
 Use --client-secret or --coco-password only when another system must supply
-them. If the realm already exists, use 'emobase keycloak realm add-origin'
-or --rotate-secret.`,
+them. If the realm already exists, use 'emobase keycloak realm credentials' to
+read its client secret and reset the seed password, or 'add-origin' to allow
+another origin.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return a.runRealmCreate(cmd, o)
@@ -74,6 +76,150 @@ or --rotate-secret.`,
 	f.BoolVar(&o.printEnv, "print-env", false, "print only the .env block")
 	f.BoolVar(&o.dryRun, "dry-run", false, "print the commands without changing Keycloak")
 	return cmd
+}
+
+type realmCredentialsOpts struct {
+	species, realm, clientID, origin, cocoUser, cocoPass string
+	resetCoco, printEnv                                  bool
+}
+
+func (a *App) keycloakRealmCredentialsCmd() *cobra.Command {
+	o := &realmCredentialsOpts{}
+	cmd := &cobra.Command{
+		Use:   "credentials",
+		Short: "Print an existing realm's client and a working seed password",
+		Long: `Read an existing realm's client secret and print the block a species
+migration needs. Keycloak cannot reveal the current seed password, so this
+command sets a new one: pass --coco-password, or --reset-coco-password to
+generate one.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return a.runRealmCredentials(cmd, o)
+		},
+	}
+	f := cmd.Flags()
+	f.StringVar(&o.species, "species", "", "species code used for default realm, origin and client names")
+	f.StringVar(&o.realm, "realm", "", "realm name (default: emobase-<species>)")
+	f.StringVar(&o.clientID, "client-id", "", "client ID (default: <realm>-client)")
+	f.StringVar(&o.origin, "origin", "", "species origin to allow (default from the species .env or realm)")
+	f.StringVar(&o.cocoUser, "coco-username", "", "seed user name (default coco)")
+	f.StringVar(&o.cocoPass, "coco-password", "", "set this seed password instead of generating one")
+	f.BoolVar(&o.resetCoco, "reset-coco-password", false, "generate and set a new seed password")
+	f.BoolVar(&o.printEnv, "print-env", false, "print only the .env block")
+	return cmd
+}
+
+func (a *App) runRealmCredentials(cmd *cobra.Command, o *realmCredentialsOpts) error {
+	ws, err := a.Workspace()
+	if err != nil {
+		return err
+	}
+	if ws.Portal == nil || ws.Portal.MissingEnv {
+		return fmt.Errorf("no portal checkout found; read the realm on the portal host")
+	}
+	ctx := cmd.Context()
+	if !keycloakRunning(ctx, ws) {
+		return portalNotRunningError(cmd, ws)
+	}
+	publicURL, _ := ws.Portal.Get("KEYCLOAK_PUBLIC_URL")
+	if strings.TrimSpace(publicURL) == "" {
+		return fmt.Errorf("%s has no KEYCLOAK_PUBLIC_URL", ws.Portal.EnvPath)
+	}
+	admin, _ := ws.Portal.Get("KEYCLOAK_ADMIN")
+	adminPass, _ := ws.Portal.Get("KEYCLOAK_ADMIN_PASSWORD")
+	if strings.TrimSpace(admin) == "" || adminPass == "" {
+		return fmt.Errorf("%s has no KEYCLOAK_ADMIN / KEYCLOAK_ADMIN_PASSWORD", ws.Portal.EnvPath)
+	}
+
+	realmDefault, originDefault := "", ""
+	if o.species != "" {
+		slug := speciesSlug(o.species)
+		if slug == "" {
+			return fmt.Errorf("invalid species code %q", o.species)
+		}
+		realmDefault = "emobase-" + slug
+		if sp := ws.FindSpecies(o.species); sp != nil {
+			originDefault, _ = sp.Get("PUBLIC_SERVER")
+		}
+		if originDefault == "" {
+			originDefault = speciesOrigin(publicURL, slug)
+		}
+	}
+	if o.realm == "" {
+		o.realm = realmDefault
+	}
+	if o.realm == "" {
+		return fmt.Errorf("--realm or --species is required")
+	}
+	if !validKeycloakName(o.realm) {
+		return fmt.Errorf("invalid realm name %q", o.realm)
+	}
+	if o.clientID == "" {
+		o.clientID = o.realm + "-client"
+	}
+	if !validKeycloakName(o.clientID) {
+		return fmt.Errorf("invalid client ID %q", o.clientID)
+	}
+	if o.cocoUser == "" {
+		o.cocoUser = "coco"
+	}
+	if o.cocoPass == "" && !o.resetCoco {
+		return fmt.Errorf("Keycloak cannot reveal the current %s password; pass --coco-password or --reset-coco-password", o.cocoUser)
+	}
+	if o.cocoPass == "" {
+		o.cocoPass, err = randomToken(24)
+		if err != nil {
+			return err
+		}
+	}
+	if o.origin == "" {
+		o.origin = originDefault
+	}
+	origin := ""
+	if o.origin != "" {
+		origin, err = normalizeOrigin(o.origin)
+		if err != nil {
+			return fmt.Errorf("species origin: %w", err)
+		}
+	}
+
+	kc := keycloak.New(publicURL, admin, adminPass)
+	if origin != "" {
+		if _, err := kc.AddRedirectURI(ctx, o.realm, o.clientID, origin); err != nil {
+			return fmt.Errorf("update client origin: %w", err)
+		}
+	}
+	secret, err := kc.ClientSecret(ctx, o.realm, o.clientID)
+	if err != nil {
+		return fmt.Errorf("read client secret: %w", err)
+	}
+	if err := kc.ResetUserPassword(ctx, o.realm, o.cocoUser, o.cocoPass); err != nil {
+		return fmt.Errorf("reset seed password: %w", err)
+	}
+
+	block := fmt.Sprintf(
+		"KEYCLOAK_PUBLIC_URL=%s\nKEYCLOAK_REALM=%s\nKEYCLOAK_CLIENT_ID=%s\nKEYCLOAK_CLIENT_SECRET=%s\nCOCO_USERNAME=%s\nCOCO_PASSWORD=%s\n",
+		strings.TrimRight(publicURL, "/"), o.realm, o.clientID, secret, o.cocoUser, o.cocoPass,
+	)
+	out := cmd.OutOrStdout()
+	if o.printEnv {
+		fmt.Fprint(out, block)
+		return nil
+	}
+	fmt.Fprintln(out, title("Keycloak credentials"))
+	fmt.Fprintf(out, "Realm %s (%s) is ready.\n\n", o.realm, o.clientID)
+	fmt.Fprint(out, block)
+	if o.species != "" && origin != "" {
+		portalURL, _ := ws.Portal.Get("PUBLIC_SERVER")
+		portalURL = strings.TrimRight(strings.TrimSpace(portalURL), "/")
+		if portalURL != "" {
+			fmt.Fprintln(out)
+			fmt.Fprintln(out, muted("Next, on the species server:"))
+			fmt.Fprintln(out)
+			fmt.Fprint(out, speciesCreateCommand(o.species, portalURL, origin, o.realm, o.clientID, secret, o.cocoUser, o.cocoPass))
+		}
+	}
+	return nil
 }
 
 func (a *App) runRealmCreate(cmd *cobra.Command, o *realmCreateOpts) error {

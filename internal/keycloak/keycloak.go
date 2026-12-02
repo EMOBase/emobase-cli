@@ -127,6 +127,49 @@ func (c *Client) adminDo(ctx context.Context, method, path string, body any, out
 	return resp.StatusCode, nil
 }
 
+// ClientSecret returns the current secret of a confidential client.
+func (c *Client) ClientSecret(ctx context.Context, realm, clientID string) (string, error) {
+	rep, err := c.ClientByID(ctx, realm, clientID)
+	if err != nil {
+		return "", err
+	}
+	if rep == nil {
+		return "", fmt.Errorf("client %q not found in realm %q", clientID, realm)
+	}
+	var out struct {
+		Value string `json:"value"`
+	}
+	path := fmt.Sprintf("/admin/realms/%s/clients/%s/client-secret",
+		url.PathEscape(realm), url.PathEscape(rep.ID))
+	if _, err := c.adminDo(ctx, http.MethodGet, path, nil, &out); err != nil {
+		return "", err
+	}
+	if out.Value == "" {
+		return "", fmt.Errorf("Keycloak returned an empty client secret for %q", clientID)
+	}
+	return out.Value, nil
+}
+
+// ResetUserPassword sets a permanent password for an existing user.
+func (c *Client) ResetUserPassword(ctx context.Context, realm, username, password string) error {
+	user, err := c.UserByUsername(ctx, realm, username)
+	if err != nil {
+		return err
+	}
+	if user == nil {
+		return fmt.Errorf("user %q not found in realm %q", username, realm)
+	}
+	body := map[string]any{
+		"type":      "password",
+		"value":     password,
+		"temporary": false,
+	}
+	path := fmt.Sprintf("/admin/realms/%s/users/%s/reset-password",
+		url.PathEscape(realm), url.PathEscape(user.ID))
+	_, err = c.adminDo(ctx, http.MethodPut, path, body, nil)
+	return err
+}
+
 // ClientRep is the Keycloak client representation we care about.
 type ClientRep struct {
 	ID           string   `json:"id"`

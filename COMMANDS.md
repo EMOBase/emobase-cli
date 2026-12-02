@@ -18,7 +18,7 @@ the first run, see [README.md](README.md).
 | `emobase species setup <ref>` | Create DB, initialise Directus, start |
 | `emobase species remove <ref> [--purge --yes] [--keep-dir]` | Show (or execute) teardown commands and remove the checkout |
 | `emobase create infra\|portal\|species [code]` | Ask for values, then run the repository's `init.sh`; flags and `--yes` support automation |
-| `emobase keycloak realm create\|add-origin` | Create a realm/client or allow another origin (portal host only) |
+| `emobase keycloak realm create\|add-origin\|credentials` | Create a realm/client, allow another origin, or read an existing client/seed password (portal host only) |
 | `emobase sync [--dry-run]` | Create missing databases and update the portal realm origin |
 | `emobase prune [--yes]` | Remove state-owned databases and index prefixes left by deleted stacks |
 | `emobase up [--only <role\|stack>] [--pull]` | Start in dependency order |
@@ -128,11 +128,18 @@ another server, or when you want the realm explicitly; a same-host
 
 ```bash
 emobase keycloak realm create --species Tcas
+emobase keycloak realm credentials --species Tcas --reset-coco-password
 emobase keycloak realm add-origin \
   --realm emobase-portal \
   --client-id emobase-portal-client \
   --origin https://tcas.example.org
 ```
+
+`realm credentials` is for an existing realm. It reads the client secret,
+optionally adds the species origin, resets the `coco` seed password and prints
+the same `.env` block and `emobase create species` command as `realm create`.
+`--reset-coco-password` changes that login; use `--coco-password '<value>'` to
+set a specific password instead.
 
 Realm ownership, the same-host and remote flows, defaults, `--print-env`, and
 `--rotate-secret` are covered in

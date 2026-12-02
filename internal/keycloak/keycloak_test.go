@@ -1,6 +1,69 @@
 package keycloak
 
-import "testing"
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
+
+func TestClientSecret(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/realms/master/protocol/openid-connect/token":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"access_token":"token","expires_in":300}`))
+		case "/admin/realms/ibb/clients":
+			if r.URL.Query().Get("clientId") != "ibb-client" {
+				http.NotFound(w, r)
+				return
+			}
+			_, _ = w.Write([]byte(`[{"id":"client-uuid","clientId":"ibb-client"}]`))
+		case "/admin/realms/ibb/clients/client-uuid/client-secret":
+			_, _ = w.Write([]byte(`{"type":"secret","value":"the-secret"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	got, err := New(srv.URL, "admin", "pass").ClientSecret(t.Context(), "ibb", "ibb-client")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "the-secret" {
+		t.Fatalf("secret = %q", got)
+	}
+}
+
+func TestResetUserPassword(t *testing.T) {
+	var reset map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/realms/master/protocol/openid-connect/token":
+			_, _ = w.Write([]byte(`{"access_token":"token","expires_in":300}`))
+		case "/admin/realms/ibb/users":
+			_, _ = w.Write([]byte(`[{"id":"user-uuid","username":"coco"}]`))
+		case "/admin/realms/ibb/users/user-uuid":
+			_, _ = w.Write([]byte(`{"id":"user-uuid","username":"coco"}`))
+		case "/admin/realms/ibb/users/user-uuid/reset-password":
+			if err := json.NewDecoder(r.Body).Decode(&reset); err != nil {
+				t.Fatal(err)
+			}
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	if err := New(srv.URL, "admin", "pass").ResetUserPassword(t.Context(), "ibb", "coco", "new-pass"); err != nil {
+		t.Fatal(err)
+	}
+	if reset["type"] != "password" || reset["value"] != "new-pass" || reset["temporary"] != false {
+		t.Fatalf("reset body = %#v", reset)
+	}
+}
 
 func TestMatchesOrigin(t *testing.T) {
 	tests := []struct {
