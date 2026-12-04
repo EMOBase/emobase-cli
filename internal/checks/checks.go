@@ -282,7 +282,7 @@ func Run(w *workspace.Workspace) *Report {
 		checkESIndexPrefix(r, sp)
 		checkShared(r, w, sp)
 		checkSpeciesRealm(r, sp)
-		checkSpeciesKeycloakURL(r, sp)
+		checkSpeciesKeycloakURL(r, w, sp)
 	}
 	checkRealmGroups(r, w)
 	checkSpeciesPortalURL(r, w)
@@ -563,7 +563,7 @@ func checkRealmGroups(r *Report, w *workspace.Workspace) {
 // checkSpeciesKeycloakURL validates the container-facing Keycloak base URL.
 // Compose appends /realms/<realm>; a full issuer, the infra service name, or a
 // loopback fallback would make server-side sign-in fail.
-func checkSpeciesKeycloakURL(r *Report, st *workspace.Stack) {
+func checkSpeciesKeycloakURL(r *Report, w *workspace.Workspace, st *workspace.Stack) {
 	if realm, _ := st.Get("KEYCLOAK_REALM"); realm == "" {
 		return
 	}
@@ -594,8 +594,33 @@ func checkSpeciesKeycloakURL(r *Report, st *workspace.Stack) {
 			return
 		}
 	}
-	// Compose falls back to KEYCLOAK_PUBLIC_URL when the internal value is
-	// empty. That is wrong only when the public URL is a loopback address.
+
+	// A species on the portal's own Docker host must use a container-facing
+	// address. The public hostname works in a browser, but containers may not
+	// resolve it or trust its certificate.
+	if w.Portal != nil && !w.Portal.MissingEnv {
+		portalPort := "9080"
+		if p, _ := w.Portal.Get("HTTP_PORT"); p != "" {
+			portalPort = p
+		}
+		if v == "" || strings.EqualFold(spec.NormalizeURL(v), spec.NormalizeURL(public)) {
+			internal := fmt.Sprintf("http://host.docker.internal:%s/keycloak", portalPort)
+			r.add(Finding{
+				Check:    "keycloak.internal_url",
+				Scope:    scopeOf(st),
+				Severity: Warn,
+				Fix:      FixSafe,
+				Message:  "the portal runs on this host, but KEYCLOAK_INTERNAL_URL is empty or uses the public URL",
+				Hint:     "`emobase doctor --fix` sets KEYCLOAK_INTERNAL_URL=" + internal + " for containers",
+				apply:    setter(st, "KEYCLOAK_INTERNAL_URL", internal, false),
+			})
+		}
+		return
+	}
+
+	// Remote portal: Compose falls back to KEYCLOAK_PUBLIC_URL when the
+	// internal value is empty. That is wrong only when the public URL is a
+	// loopback address.
 	if !isLoopbackURL(public) {
 		return
 	}
@@ -686,6 +711,12 @@ func checkSpeciesPortalInternalURL(r *Report, w *workspace.Workspace) {
 		// External portal: the compose fallback to PORTAL_SERVER is correct.
 		return
 	}
+	portalPort := "9080"
+	if p, _ := w.Portal.Get("HTTP_PORT"); p != "" {
+		portalPort = p
+	}
+	internal := fmt.Sprintf("http://host.docker.internal:%s", portalPort)
+
 	for _, sp := range w.Species {
 		if sp.MissingEnv {
 			continue
@@ -694,17 +725,18 @@ func checkSpeciesPortalInternalURL(r *Report, w *workspace.Workspace) {
 		if !ok || public == "" {
 			continue
 		}
-		internal, hasInternal := sp.Get("PORTAL_INTERNAL_URL")
-		if hasInternal && internal != "" && spec.NormalizeURL(internal) != spec.NormalizeURL(public) {
+		current, hasInternal := sp.Get("PORTAL_INTERNAL_URL")
+		if hasInternal && current != "" && spec.NormalizeURL(current) != spec.NormalizeURL(public) {
 			continue
 		}
 		r.add(Finding{
 			Check:    "species.portal_internal_url",
 			Scope:    scopeOf(sp),
 			Severity: Warn,
-			Fix:      FixNone,
+			Fix:      FixSafe,
 			Message:  "the portal runs on this host, but PORTAL_INTERNAL_URL falls back to the public URL",
-			Hint:     "set PORTAL_INTERNAL_URL to an address containers can reach, for example http://host.docker.internal:<portal port>",
+			Hint:     "`emobase doctor --fix` sets PORTAL_INTERNAL_URL=" + internal + " for containers",
+			apply:    setter(sp, "PORTAL_INTERNAL_URL", internal, false),
 		})
 	}
 }

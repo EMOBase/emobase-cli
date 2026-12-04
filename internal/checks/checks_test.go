@@ -524,6 +524,57 @@ func TestSameHostPortalInternalURLWarns(t *testing.T) {
 	}
 }
 
+func TestSameHostNonLoopbackFillsInternalURLs(t *testing.T) {
+	root, envs := fixture(t)
+	envs["emobase-portal-deploy"]["PUBLIC_SERVER"] = "https://emobase.test"
+	envs["emobase-portal-deploy"]["KEYCLOAK_PUBLIC_URL"] = "https://emobase.test/keycloak"
+	envs["emobase-deploy-tcas"]["PUBLIC_SERVER"] = "https://ibeetlebase.emobase.test"
+	envs["emobase-deploy-tcas"]["PUBLIC_HOST"] = "ibeetlebase.emobase.test"
+	envs["emobase-deploy-tcas"]["PORTAL_SERVER"] = "https://emobase.test"
+	envs["emobase-deploy-tcas"]["KEYCLOAK_PUBLIC_URL"] = "https://emobase.test/keycloak"
+	delete(envs["emobase-deploy-tcas"], "PORTAL_INTERNAL_URL")
+	delete(envs["emobase-deploy-tcas"], "KEYCLOAK_INTERNAL_URL")
+
+	ws := discover(t, root, envs)
+	rep := Run(ws)
+
+	portalFinding := find(rep, "species.portal_internal_url")
+	if portalFinding == nil || portalFinding.Fix != FixSafe || !portalFinding.CanApply(false) {
+		t.Fatalf("portal internal URL finding = %#v", portalFinding)
+	}
+	keycloakFinding := find(rep, "keycloak.internal_url")
+	if keycloakFinding == nil || keycloakFinding.Fix != FixSafe || !keycloakFinding.CanApply(false) {
+		t.Fatalf("keycloak internal URL finding = %#v", keycloakFinding)
+	}
+
+	if _, err := Apply(ws, rep, false); err != nil {
+		t.Fatal(err)
+	}
+	ws = reload(t, root)
+	if got, _ := ws.Species[0].Get("PORTAL_INTERNAL_URL"); got != "http://host.docker.internal:9080" {
+		t.Fatalf("PORTAL_INTERNAL_URL = %q", got)
+	}
+	if got, _ := ws.Species[0].Get("KEYCLOAK_INTERNAL_URL"); got != "http://host.docker.internal:9080/keycloak" {
+		t.Fatalf("KEYCLOAK_INTERNAL_URL = %q", got)
+	}
+}
+
+func TestRemotePortalDoesNotWarnAboutKeycloakInternalURL(t *testing.T) {
+	root, envs := fixture(t)
+	envs["emobase-deploy-tcas"]["PUBLIC_SERVER"] = "https://ibeetlebase.emobase.test"
+	envs["emobase-deploy-tcas"]["PUBLIC_HOST"] = "ibeetlebase.emobase.test"
+	envs["emobase-deploy-tcas"]["KEYCLOAK_PUBLIC_URL"] = "https://emobase.uni-goettingen.de/keycloak"
+	delete(envs["emobase-deploy-tcas"], "KEYCLOAK_INTERNAL_URL")
+	if err := os.RemoveAll(filepath.Join(root, "emobase-portal-deploy")); err != nil {
+		t.Fatal(err)
+	}
+	delete(envs, "emobase-portal-deploy")
+
+	if f := find(Run(discover(t, root, envs)), "keycloak.internal_url"); f != nil {
+		t.Fatalf("remote portal keycloak finding = %#v", f)
+	}
+}
+
 func TestRemotePortalDoesNotWarnAboutInternalURL(t *testing.T) {
 	root, envs := fixture(t)
 	envs["emobase-deploy-tcas"]["PORTAL_INTERNAL_URL"] = "http://localhost:9080"
