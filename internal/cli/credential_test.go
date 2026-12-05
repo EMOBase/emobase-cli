@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -29,8 +30,8 @@ func runCLI(t *testing.T, args ...string) (string, string, int) {
 
 // credentialFixture builds a workspace where the portal and one species share
 // realm ibb with divergent COCO_PASSWORD copies, and a second species owns
-// realm ibb_dmel. Realm ibb still has its temporary seed password; ibb_dmel's
-// was replaced at first sign-in.
+// realm ibb_dmel. Realm ibb still has a legacy temporary seed password;
+// ibb_dmel has a stored permanent one.
 func credentialFixture(t *testing.T) string {
 	t.Helper()
 
@@ -139,15 +140,15 @@ func TestCredentialNamedStackPrintsItsOwnCopy(t *testing.T) {
 	if strings.Contains(out, "portal-seed-123") {
 		t.Errorf("must not substitute another checkout's copy:\n%s", out)
 	}
-	// The detail view is deliberately two lines: no stack, realm, source or
-	// divergence commentary.
+	// The detail view stays short: no stack, realm, source or divergence
+	// commentary.
 	for _, noise := range []string{"stack:", "realm:", "source:", "note:"} {
 		if strings.Contains(out, noise) {
 			t.Errorf("unexpected %q in the detail view:\n%s", noise, out)
 		}
 	}
-	if lines := strings.Count(strings.TrimSpace(out), "\n") + 1; lines > 2 {
-		t.Errorf("expected at most two lines, got %d:\n%s", lines, out)
+	if lines := strings.Count(strings.TrimSpace(out), "\n") + 1; lines > 3 {
+		t.Errorf("expected at most three lines, got %d:\n%s", lines, out)
 	}
 }
 
@@ -158,7 +159,7 @@ func TestCredentialUnknownStateShowsStoredPassword(t *testing.T) {
 	}
 	out := renderCredentialDetail(row, "")
 	for _, want := range []string{
-		"password: stored-secret (stored, unverified)",
+		"password: stored-secret",
 		"could not be verified",
 		"portal host",
 	} {
@@ -168,7 +169,7 @@ func TestCredentialUnknownStateShowsStoredPassword(t *testing.T) {
 	}
 }
 
-func TestCredentialChangedStateShowsStoredPassword(t *testing.T) {
+func TestCredentialStoredStateShowsStoredPassword(t *testing.T) {
 	root := credentialFixture(t)
 	out, errb, code := runCLI(t, "--workspace", root, "--no-color", "credential", "show", "dmel")
 	if code != 0 {
@@ -177,17 +178,15 @@ func TestCredentialChangedStateShowsStoredPassword(t *testing.T) {
 	if !strings.Contains(out, "coco") {
 		t.Errorf("expected the username:\n%s", out)
 	}
-	// The stored copy stays visible for reference, but the state is unambiguous.
-	for _, want := range []string{"password: dmel-seed-456 (seed)", "already changed at first sign-in"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("output is missing %q:\n%s", want, out)
-		}
+	if !strings.Contains(out, "password: dmel-seed-456") {
+		t.Errorf("expected the stored password:\n%s", out)
 	}
-	// The reset instruction must name the console, the realm and the user.
-	for _, want := range []string{"Reset it at", "admin/", "realm ibb_dmel", "Users → coco → Credentials"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("reset hint is missing %q:\n%s", want, out)
-		}
+	if strings.Contains(out, "(stored)") || strings.Contains(out, "already changed at first sign-in") {
+		t.Errorf("stored state must not add labels or first-sign-in wording:\n%s", out)
+	}
+	// The reset hint is conditional and names the CLI command.
+	if !strings.Contains(out, "If it no longer works, reset it to the stored value: emobase credential reset Dmel") {
+		t.Errorf("reset hint is missing:\n%s", out)
 	}
 }
 
@@ -288,26 +287,25 @@ func TestCredentialInfraReportsRejectedAdminLogin(t *testing.T) {
 	}
 }
 
-// TestCredentialChangedSeedShowsCopyWithoutDivergenceWarning pins both rules:
-// the detail view keeps the stored copy for reference, but the fleet view does
-// not treat a post-first-sign-in copy as a live candidate.
-func TestCredentialChangedSeedShowsCopyWithoutDivergenceWarning(t *testing.T) {
+// TestCredentialStoredSeedShowsDivergenceWarning pins that a stored seed still
+// counts as potentially live, so differing copies are worth flagging.
+func TestCredentialStoredSeedShowsDivergenceWarning(t *testing.T) {
 	row := credentialRow{
 		Stack: "species:emobase-deploy-lsta", Realm: "emobase-portal", User: "coco",
-		Seed: string(stateChanged), Source: "/srv/emobase/emobase-deploy-lsta",
-		CopyDiffers: true, Password: "dead-seed",
+		Seed: string(stateStored), Source: "/srv/emobase/emobase-deploy-lsta",
+		CopyDiffers: true, Password: "stored-seed",
 	}
-	if out := renderCredentialDetail(row, "https://auth.example.org/keycloak/admin/"); !strings.Contains(out, "dead-seed") {
-		t.Errorf("a changed seed should still show the stored copy:\n%s", out)
+	if out := renderCredentialDetail(row, "https://auth.example.org/keycloak/admin/"); !strings.Contains(out, "stored-seed") {
+		t.Errorf("a stored seed should show the stored copy:\n%s", out)
 	}
-	if out := renderCredentialList([]credentialRow{row}); strings.Contains(out, "store different COCO_PASSWORD") {
-		t.Errorf("changed seed must not carry a divergence note:\n%s", out)
+	if out := renderCredentialList([]credentialRow{row}); !strings.Contains(out, "store different COCO_PASSWORD") {
+		t.Errorf("stored seed must carry a divergence note:\n%s", out)
 	}
 }
 
-// TestCredentialJSONDetailIncludesStoredPassword pins the same rule for --json:
-// a completed first sign-in keeps the stored copy and its state, because the
-// user may have reused the same password.
+// TestCredentialJSONDetailIncludesStoredPassword pins the state names for
+// --json: a legacy temporary seed is "unused"; a stored permanent seed is
+// "stored".
 func TestCredentialJSONDetailIncludesStoredPassword(t *testing.T) {
 	root := credentialFixture(t)
 
@@ -315,16 +313,16 @@ func TestCredentialJSONDetailIncludesStoredPassword(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit = %d, stderr = %s", code, errb)
 	}
-	if !strings.Contains(out, "tcas-own-copy") {
-		t.Errorf("unused seed should expose the password in JSON:\n%s", out)
+	if !strings.Contains(out, "tcas-own-copy") || !strings.Contains(out, "\"seed\": \"unused\"") {
+		t.Errorf("unused seed should expose the password and state in JSON:\n%s", out)
 	}
 
 	out, errb, code = runCLI(t, "--workspace", root, "--no-color", "--json", "credential", "show", "dmel")
 	if code != 0 {
 		t.Fatalf("exit = %d, stderr = %s", code, errb)
 	}
-	if !strings.Contains(out, "dmel-seed-456") || !strings.Contains(out, "\"seed\": \"changed\"") {
-		t.Errorf("changed seed should expose the stored password and its state:\n%s", out)
+	if !strings.Contains(out, "dmel-seed-456") || !strings.Contains(out, "\"seed\": \"stored\"") {
+		t.Errorf("stored seed should expose the stored password and its state:\n%s", out)
 	}
 }
 
@@ -374,5 +372,62 @@ func TestCredentialIdenticalCopiesAreNotFlagged(t *testing.T) {
 	}
 	if !strings.Contains(out, "ibb_shared") {
 		t.Errorf("expected both stacks to be listed under the shared realm:\n%s", out)
+	}
+}
+
+func TestCredentialResetUsesStoredPassword(t *testing.T) {
+	var reset map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/protocol/openid-connect/token"):
+			fmt.Fprint(w, `{"access_token":"test-token","expires_in":300}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/admin/realms/emobase-tcas/users":
+			fmt.Fprint(w, `[{"id":"u1","username":"coco"}]`)
+		case r.Method == http.MethodGet && r.URL.Path == "/admin/realms/emobase-tcas/users/u1":
+			fmt.Fprint(w, `{"id":"u1","username":"coco","requiredActions":[]}`)
+		case r.Method == http.MethodPut && r.URL.Path == "/admin/realms/emobase-tcas/users/u1/reset-password":
+			if err := json.NewDecoder(r.Body).Decode(&reset); err != nil {
+				t.Errorf("decode reset body: %v", err)
+			}
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	root := t.TempDir()
+	mkCLIStack(t, root, "emobase-portal-deploy", testPortalCompose, strings.Join([]string{
+		"KEYCLOAK_PUBLIC_URL=" + srv.URL,
+		"KEYCLOAK_ADMIN=admin",
+		"KEYCLOAK_ADMIN_PASSWORD=admin-pass",
+		"KEYCLOAK_REALM=emobase-portal",
+		"",
+	}, "\n"))
+	mkCLIStack(t, root, "emobase-deploy-tcas", testSpeciesCompose, strings.Join([]string{
+		"MAIN_SPECIES=Tcas",
+		"KEYCLOAK_REALM=emobase-tcas",
+		"KEYCLOAK_CLIENT_ID=emobase-tcas-client",
+		"KEYCLOAK_CLIENT_SECRET=secret",
+		"COCO_USERNAME=coco",
+		"COCO_PASSWORD=stored-secret",
+		"",
+	}, "\n"))
+
+	out, errb, code := runCLI(t, "--workspace", root, "--no-color", "--yes", "credential", "reset", "tcas")
+	if code != 0 {
+		t.Fatalf("exit = %d, stderr = %s", code, errb)
+	}
+	for _, want := range []string{
+		"Reset coco in realm emobase-tcas to the stored COCO_PASSWORD",
+		"emobase credential show Tcas",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output is missing %q:\n%s", want, out)
+		}
+	}
+	if reset["type"] != "password" || reset["value"] != "stored-secret" || reset["temporary"] != false {
+		t.Fatalf("reset body = %#v", reset)
 	}
 }

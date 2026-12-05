@@ -19,7 +19,7 @@ type credentialState string
 
 const (
 	stateUnused  credentialState = "unused"
-	stateChanged credentialState = "changed"
+	stateStored  credentialState = "stored"
 	stateMissing credentialState = "missing"
 	stateUnknown credentialState = "unknown"
 )
@@ -46,9 +46,9 @@ type seedKey struct {
 func (a *App) credentialCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "credential",
-		Short: "Inspect the seed login credential of each realm",
+		Short: "Inspect or reset the seed login credential of each realm",
 	}
-	cmd.AddCommand(a.credentialShowCmd())
+	cmd.AddCommand(a.credentialShowCmd(), a.credentialResetCmd())
 	return cmd
 }
 
@@ -56,23 +56,27 @@ func (a *App) credentialShowCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "show [stack|keycloak]",
 		Short: "List seed users; name a stack to reveal its password",
-		Long: `Without an argument, show lists every stack's seed user and whether the
-password is still unused. The password itself is only printed when a stack is
-named, so the fleet view stays safe to paste into a ticket. 'show keycloak'
-prints the Keycloak admin credential from emobase-portal-deploy/.env. 'show
-infra' is kept as an alias because the admin credential used to live there.
+		Long: `Without an argument, show lists every stack's seed user and state. The
+password itself is only printed when a stack is named, so the fleet view stays
+safe to paste into a ticket. 'show keycloak' prints the Keycloak admin
+credential from emobase-portal-deploy/.env. 'show infra' is kept as an alias
+because the admin credential used to live there.
 
 A stack is accepted as its table label (the species code, or "portal"/"infra"),
 its checkout name (emobase-deploy-lsta) or its Compose project name.
 
 Each checkout stores its own COCO_PASSWORD copy. When several checkouts share a
 realm those copies can drift; the output flags that rather than picking one as
-authoritative, because the file cannot tell which copy Keycloak hashed. Verify by
-signing in.
+authoritative, because the file cannot tell which copy Keycloak hashed.
 
-The seed password is created as temporary, so Keycloak asks for a new one at
-first sign-in. The detail view still shows the stored value for reference;
-reset it in the Keycloak admin console if you need a working login.`,
+Seed passwords are permanent by default and stored for support access. A legacy
+temporary password appears as "unused" until reset. The detail view prints the
+stored value. If it no longer works, run 'emobase credential reset <stack>' on
+the portal host to set it back to the stored value.
+
+The state is "unused" while a legacy temporary password still requires a change,
+"stored" when Keycloak has no pending password change, "missing" when the user
+does not exist, and "unknown" when Keycloak cannot be read.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ws, err := a.Workspace()
@@ -96,6 +100,74 @@ reset it in the Keycloak admin console if you need a working login.`,
 			return a.credentialList(cmd, ws)
 		},
 	}
+}
+
+func (a *App) credentialResetCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "reset <stack>",
+		Short: "Reset a seed password to the COCO_PASSWORD stored in its checkout",
+		Long: `Reset a stack's seed user to the COCO_PASSWORD stored in its .env. Use this
+when the stored password no longer works, or to convert an existing temporary
+seed password to a permanent one.
+
+The command runs on the portal host because the portal owns Keycloak. It asks
+for confirmation; pass --yes to run it unattended.`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return a.credentialReset(cmd, args[0])
+		},
+	}
+}
+
+func (a *App) credentialReset(cmd *cobra.Command, ref string) error {
+	ws, err := a.Workspace()
+	if err != nil {
+		return err
+	}
+	st := findStack(ws, ref)
+	if st == nil {
+		return fmt.Errorf("no stack matches %q (try emobase species list)", ref)
+	}
+	realm, _, _, user, pass, ok := stackRealm(st)
+	if !ok {
+		return fmt.Errorf("%s has no realm credentials", st.Name)
+	}
+	if strings.TrimSpace(pass) == "" {
+		return fmt.Errorf("%s has no COCO_PASSWORD", st.EnvPath)
+	}
+	kc := realmAdmin(ws)
+	if kc == nil {
+		return fmt.Errorf("no Keycloak admin credentials; run this on the portal host")
+	}
+
+	rep, err := kc.UserByUsername(cmd.Context(), realm, user)
+	if err != nil {
+		return fmt.Errorf("read seed user: %w", err)
+	}
+	if rep == nil {
+		return fmt.Errorf("Keycloak has no user %q in realm %q; create it first with emobase keycloak config-species or emobase bootstrap", user, realm)
+	}
+
+	if !a.Yes {
+		confirmed, err := promptConfirm(cmd, fmt.Sprintf("Reset %s in realm %s to the COCO_PASSWORD stored in %s?", user, realm, st.EnvPath), false)
+		if err != nil {
+			return err
+		}
+		if !confirmed {
+			fmt.Fprintln(cmd.OutOrStdout(), "Reset cancelled.")
+			return nil
+		}
+	}
+
+	if err := kc.ResetUserPassword(cmd.Context(), realm, user, pass, false); err != nil {
+		return fmt.Errorf("reset seed password: %w", err)
+	}
+	fmt.Fprintf(cmd.OutOrStdout(), "%s Reset %s in realm %s to the stored COCO_PASSWORD.\n", ui.OK("OK"), user, realm)
+	fmt.Fprintf(cmd.OutOrStdout(), "Run `emobase credential show %s` to print it.\n", credentialLabel(st))
+	if copiesDiffer(realmStacks(ws), realm, user, pass) {
+		fmt.Fprintln(cmd.OutOrStdout(), muted(fmt.Sprintf("note: other checkouts sharing realm %s store a different COCO_PASSWORD; this reset made %s's copy live.", realm, credentialLabel(st))))
+	}
+	return nil
 }
 
 // realmStacks returns every stack that has realm client credentials, portal
@@ -172,9 +244,9 @@ func (a *App) collectCredentialRows(ctx context.Context, ws *workspace.Workspace
 			User:   user,
 			Seed:   string(state),
 			Source: st.Dir,
-			// Divergent copies only matter while a seed password can still be
-			// live; once the first sign-in replaced it, the copies are
-			// historical and the warning would be misleading.
+			// Divergent copies matter while a seed password can still be live.
+			// Keycloak cannot verify a stored password, so a stored seed counts
+			// as potentially live.
 			CopyDiffers: seedCanBeLive(state) && copiesDiffer(stacks, realm, user, pass),
 		})
 	}
@@ -212,7 +284,7 @@ func (a *App) credentialDetail(cmd *cobra.Command, ws *workspace.Workspace, ref 
 // seedCanBeLive reports whether a stored copy could still be the seed password
 // Keycloak accepts. Only then is it worth warning that copies disagree.
 func seedCanBeLive(state credentialState) bool {
-	return state == stateUnused || state == stateUnknown
+	return state == stateUnused || state == stateStored || state == stateUnknown
 }
 
 // copiesDiffer reports whether another checkout using the same realm and seed
@@ -258,28 +330,21 @@ func renderCredentialList(rows []credentialRow) string {
 }
 
 // renderCredentialDetail prints the seed login for one stack. The stored copy
-// is shown after the first sign-in too, marked "(seed)", so it can be kept for
-// reference even though Keycloak has already replaced it.
+// is the permanent support credential. The reset hint is only a fallback for
+// when that value no longer works.
 func renderCredentialDetail(r credentialRow, adminURL string) string {
 	var b strings.Builder
 
 	fmt.Fprintf(&b, "user:     %s\n", r.User)
 	switch credentialState(r.Seed) {
-	case stateUnused:
+	case stateUnused, stateStored:
 		fmt.Fprintf(&b, "password: %s\n", r.Password)
-	case stateChanged:
-		fmt.Fprintf(&b, "password: %s (seed)\n", r.Password)
-		fmt.Fprintln(&b, "The seed password was already changed at first sign-in.")
-		console := "the Keycloak admin console"
-		if adminURL != "" {
-			console = adminURL
-		}
-		fmt.Fprintln(&b, muted(fmt.Sprintf("Reset it at %s → realm %s → Users → %s → Credentials.", console, r.Realm, r.User)))
+		fmt.Fprintln(&b, muted(credentialResetHint(r, adminURL)))
 	case stateMissing:
 		fmt.Fprintln(&b, "Keycloak has no such user in this realm, so the stored value cannot work.")
 	default:
 		if r.Password != "" {
-			fmt.Fprintf(&b, "password: %s (stored, unverified)\n", r.Password)
+			fmt.Fprintf(&b, "password: %s\n", r.Password)
 		} else {
 			fmt.Fprintln(&b, "No COCO_PASSWORD is stored in this checkout.")
 		}
@@ -287,6 +352,13 @@ func renderCredentialDetail(r credentialRow, adminURL string) string {
 		fmt.Fprintln(&b, muted("Check the admin login on the portal host with `emobase credential show keycloak`."))
 	}
 	return b.String()
+}
+
+func credentialResetHint(r credentialRow, adminURL string) string {
+	if adminURL != "" {
+		return fmt.Sprintf("If it no longer works, reset it to the stored value: emobase credential reset %s", r.Stack)
+	}
+	return fmt.Sprintf("If it no longer works, reset it at the Keycloak admin console → realm %s → Users → %s → Credentials.", r.Realm, r.User)
 }
 
 // renderCredentialAdmin prints the shared Keycloak admin login.
@@ -405,9 +477,10 @@ func realmAdmin(ws *workspace.Workspace) *keycloak.Client {
 	return keycloak.New(base, admin, pass)
 }
 
-// credentialStatus reports whether the stored seed password is still the one
-// Keycloak expects. UPDATE_PASSWORD is the required action that a temporary
-// password sets, so its presence means no sign-in has replaced it yet. The
+// credentialStatus reports what Keycloak knows about the seed user. UPDATE_PASSWORD
+// is the required action that a temporary password sets, so its presence means
+// the stored password is still an unused legacy temporary one. No required
+// action means the stored password is treated as the permanent seed value; the
 // answer is per realm and user, not per checkout.
 func credentialStatus(ctx context.Context, kc *keycloak.Client, realm, user string) (credentialState, string) {
 	if kc == nil {
@@ -428,7 +501,7 @@ func credentialStatus(ctx context.Context, kc *keycloak.Client, realm, user stri
 			return stateUnused, ""
 		}
 	}
-	return stateChanged, ""
+	return stateStored, ""
 }
 
 func writeCredentialJSON(out io.Writer, root string, rows []credentialRow) error {

@@ -11,6 +11,7 @@ the first run, see [README.md](README.md).
 | `emobase doctor [--fix] [--yes] [--live] [--json]` | Static (and optionally runtime) cross-repo checks; `--fix` applies safe repairs |
 | `emobase status` | Live containers, Docker network, MySQL databases, realms and HTTP status |
 | `emobase credential show [stack\|keycloak]` | Seed users per realm plus the Keycloak admin (`keycloak`); passwords only when a stack is named |
+| `emobase credential reset <stack>` | Reset the seed password to the `COCO_PASSWORD` stored in that checkout (portal host only) |
 | `emobase domain [plan\|apply\|status]` | Review and update public URLs, the Keycloak issuer and realm origins |
 | `emobase image [list\|set\|reset]` | View or change the portal and species container images |
 | `emobase species list` | List discovered species checkouts |
@@ -159,6 +160,11 @@ The email is required because emobase-genomics records the token's email claim
 in its upload audit fields. Keycloak asks the coordinator to choose a new
 password at first sign-in. Existing accounts are only reset with
 `--reset-password` or `--password`.
+
+The `coco` seed password is permanent and stored in the checkout's `.env`.
+Run `emobase credential reset <stack>` on the portal host to restore it from
+that stored value if it no longer works. This also converts a legacy temporary
+seed password to a permanent one.
 
 `realm create` is only for a realm that must not exist yet. Inspect realms,
 clients and users in the portal Keycloak admin console. A same-host species
