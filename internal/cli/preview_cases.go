@@ -259,31 +259,49 @@ func previewCases() []previewCase {
 			return renderDoctor(previewReport(ws), applied, true, true, false)
 		}},
 
-		{Name: "credential-list", Group: "credential", Description: "admin login plus two realms sharing one", Render: func() string {
+		{Name: "credential-list", Group: "credential", Description: "one temporary seed, so the state column is shown", Render: func() string {
 			return renderCredentialList([]credentialRow{
 				{Stack: "infra", User: "admin", Source: previewRoot + "/emobase-infra"},
-				{Stack: "portal", Realm: "emobase-portal", User: "coco", Seed: "unused", Source: previewRoot + "/emobase-portal-deploy"},
-				{Stack: "Lsta", Realm: "emobase-portal", User: "coco", Seed: "unused", Source: previewRoot + "/emobase-deploy-lsta", CopyDiffers: true},
-				{Stack: "Ptep", Realm: "emobase-ptep", User: "coco", Seed: "changed", Source: previewRoot + "/emobase-deploy-ptep"},
+				{Stack: "portal", Realm: "emobase-portal", User: "coco", Seed: string(stateStored), Source: previewRoot + "/emobase-portal-deploy"},
+				{Stack: "Lsta", Realm: "emobase-portal", User: "coco", Seed: string(stateTemporary), Source: previewRoot + "/emobase-deploy-lsta", CopyDiffers: true},
+				{Stack: "Ptep", Realm: "emobase-ptep", User: "coco", Seed: string(stateStored), Source: previewRoot + "/emobase-deploy-ptep"},
+			})
+		}},
+		{Name: "credential-list-healthy", Group: "credential", Description: "all seeds healthy, so the state column is omitted", Render: func() string {
+			return renderCredentialList([]credentialRow{
+				{Stack: "portal", Realm: "emobase-portal", User: "coco", Seed: string(stateStored), Source: previewRoot + "/emobase-portal-deploy"},
+				{Stack: "Tcas", Realm: "emobase-tcas", User: "coco", Seed: string(stateStored), Source: previewRoot + "/emobase-deploy-tcas"},
 			})
 		}},
 		{Name: "credential-infra", Group: "credential", Description: "Keycloak admin login", Render: func() string {
 			return renderCredentialAdmin(credentialRow{
-				Stack: "infra", User: "admin", Seed: "admin",
+				Stack: "infra", User: "admin",
 				Source: previewRoot + "/emobase-infra", Password: "example-admin-pass",
 			}, "")
 		}},
-		{Name: "credential-detail", Group: "credential", Description: "unused seed prints user and password", Render: func() string {
+		{Name: "credential-detail", Group: "credential", Description: "temporary seed prints user, password and reset hint", Render: func() string {
 			return renderCredentialDetail(credentialRow{
 				Stack: "Lsta", Realm: "emobase-portal", User: "coco",
-				Seed: "unused", Source: previewRoot + "/emobase-deploy-lsta", Password: "example-generated-seed",
+				Seed: string(stateTemporary), Source: previewRoot + "/emobase-deploy-lsta", Password: "example-generated-seed",
 			}, "https://auth.example.org/keycloak/admin/")
 		}},
-		{Name: "credential-detail-changed", Group: "credential", Description: "replaced seed with reset instructions", Render: func() string {
+		{Name: "credential-detail-stored", Group: "credential", Description: "healthy seed prints user, password and reset hint", Render: func() string {
+			return renderCredentialDetail(credentialRow{
+				Stack: "Tcas", Realm: "emobase-tcas", User: "coco",
+				Seed: string(stateStored), Source: previewRoot + "/emobase-deploy-tcas", Password: "example-generated-seed",
+			}, "https://auth.example.org/keycloak/admin/")
+		}},
+		{Name: "credential-detail-missing", Group: "credential", Description: "missing seed user", Render: func() string {
 			return renderCredentialDetail(credentialRow{
 				Stack: "Ptep", Realm: "emobase-ptep", User: "coco",
-				Seed: "changed", Source: previewRoot + "/emobase-deploy-ptep", Password: "example-generated-seed",
+				Seed: string(stateMissing), Source: previewRoot + "/emobase-deploy-ptep", Password: "example-generated-seed",
 			}, "https://auth.example.org/keycloak/admin/")
+		}},
+		{Name: "credential-detail-unknown", Group: "credential", Description: "Keycloak unreachable", Render: func() string {
+			return renderCredentialDetail(credentialRow{
+				Stack: "Dmel", Realm: "emobase-dmel", User: "coco",
+				Seed: string(stateUnknown), Source: previewRoot + "/emobase-deploy-dmel", Password: "example-generated-seed",
+			}, "")
 		}},
 
 		{Name: "species-list", Group: "species", Description: "two species checkouts", Render: func() string {

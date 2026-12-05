@@ -39,6 +39,42 @@ func TestPreviewRendersEveryCase(t *testing.T) {
 	}
 }
 
+func TestPreviewCredentialStatesMatchTheCLI(t *testing.T) {
+	out, _, code := runPreview(t, "credential-list", "--no-color")
+	if code != 0 {
+		t.Fatalf("credential-list: code = %d", code)
+	}
+	for _, want := range []string{"state", "temporary"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("credential-list is missing %q:\n%s", want, out)
+		}
+	}
+	for _, stale := range []string{"unused", "changed", "stored"} {
+		if strings.Contains(out, stale) {
+			t.Errorf("credential-list still shows stale state %q:\n%s", stale, out)
+		}
+	}
+
+	healthy, _, code := runPreview(t, "credential-list-healthy", "--no-color")
+	if code != 0 {
+		t.Fatalf("credential-list-healthy: code = %d", code)
+	}
+	if strings.Contains(healthy, "state") {
+		t.Errorf("healthy credential list must omit the state column:\n%s", healthy)
+	}
+
+	detail, _, code := runPreview(t, "credential-detail-stored", "--no-color")
+	if code != 0 {
+		t.Fatalf("credential-detail-stored: code = %d", code)
+	}
+	if !strings.Contains(detail, "If it no longer works") {
+		t.Errorf("stored detail is missing the reset hint:\n%s", detail)
+	}
+	if strings.Contains(detail, "(stored)") {
+		t.Errorf("stored detail must not label the password:\n%s", detail)
+	}
+}
+
 func TestPreviewMasksSecrets(t *testing.T) {
 	secrets := []string{"root-secret", "wrong-secret", "new-secret", "infra-secret", "tcas-secret", "dmel-secret"}
 	for _, name := range []string{"doctor-fix-applied"} {
