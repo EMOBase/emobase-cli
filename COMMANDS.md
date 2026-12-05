@@ -148,14 +148,16 @@ ready-to-run `emobase create species` command. If you decline the reset,
 
 To give a community coordinator (coco) an account for the species site and the
 portal upload API, use `keycloak add-coordinator`. It always creates both
-accounts, using the email as the Keycloak username and one permanent password:
+accounts, using the email as the Keycloak username and one temporary initial
+password:
 
 ```bash
 emobase keycloak add-coordinator Tcas --email jdoe@example.org
 ```
 
 The email is required because emobase-genomics records the token's email claim
-in its upload audit fields. Existing accounts are only reset with
+in its upload audit fields. Keycloak asks the coordinator to choose a new
+password at first sign-in. Existing accounts are only reset with
 `--reset-password` or `--password`.
 
 `realm create` is only for a realm that must not exist yet. Inspect realms,

@@ -55,7 +55,7 @@ func TestCreateUser(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	if err := New(srv.URL, "admin", "pass").CreateUser(t.Context(), "ibb", "jdoe", "jdoe@example.org", "s3cret"); err != nil {
+	if err := New(srv.URL, "admin", "pass").CreateUser(t.Context(), "ibb", "jdoe", "jdoe@example.org", "s3cret", true); err != nil {
 		t.Fatal(err)
 	}
 	if method != http.MethodPost || path != "/admin/realms/ibb/users" {
@@ -70,7 +70,7 @@ func TestCreateUser(t *testing.T) {
 		t.Fatalf("credentials = %#v", body["credentials"])
 	}
 	credential, ok := credentials[0].(map[string]any)
-	if !ok || credential["type"] != "password" || credential["value"] != "s3cret" || credential["temporary"] != false {
+	if !ok || credential["type"] != "password" || credential["value"] != "s3cret" || credential["temporary"] != true {
 		t.Fatalf("credential = %#v", credentials[0])
 	}
 }
@@ -92,7 +92,7 @@ func TestCreateUserWithoutEmail(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	if err := New(srv.URL, "admin", "pass").CreateUser(t.Context(), "ibb", "jdoe", "", "s3cret"); err != nil {
+	if err := New(srv.URL, "admin", "pass").CreateUser(t.Context(), "ibb", "jdoe", "", "s3cret", false); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := body["email"]; ok {
@@ -100,6 +100,11 @@ func TestCreateUserWithoutEmail(t *testing.T) {
 	}
 	if _, ok := body["emailVerified"]; ok {
 		t.Fatalf("emailVerified must be omitted without an email: %#v", body)
+	}
+	credentials := body["credentials"].([]any)
+	credential := credentials[0].(map[string]any)
+	if credential["temporary"] != false {
+		t.Fatalf("credential = %#v", credential)
 	}
 }
 
@@ -124,10 +129,10 @@ func TestResetUserPassword(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	if err := New(srv.URL, "admin", "pass").ResetUserPassword(t.Context(), "ibb", "coco", "new-pass"); err != nil {
+	if err := New(srv.URL, "admin", "pass").ResetUserPassword(t.Context(), "ibb", "coco", "new-pass", true); err != nil {
 		t.Fatal(err)
 	}
-	if reset["type"] != "password" || reset["value"] != "new-pass" || reset["temporary"] != false {
+	if reset["type"] != "password" || reset["value"] != "new-pass" || reset["temporary"] != true {
 		t.Fatalf("reset body = %#v", reset)
 	}
 }

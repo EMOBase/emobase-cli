@@ -20,16 +20,16 @@ func (a *App) keycloakAddCoordinatorCmd() *cobra.Command {
 		Short: "Create a community coordinator in the species and portal realms",
 		Long: `Create a community coordinator account in a species realm and in the portal
 realm. The email is used as the Keycloak username in both realms, and both
-accounts get the same permanent password.
+accounts start with the same temporary password.
 
 The portal account needs the email because emobase-genomics records the token's
-email claim as the uploader in its audit fields. A temporary password would be
-changed at first sign-in in one realm only and leave the two accounts out of
-sync. New users receive the realm default role, which is what the genomics
-upload API requires.
+email claim as the uploader in its audit fields. Keycloak asks the coordinator
+to choose a new password at first sign-in in each realm, so the initial value is
+only for delivering the accounts. New users receive the realm default role,
+which is what the genomics upload API requires.
 
 Existing accounts are never reset implicitly. Pass --reset-password (or
---password) to update them and set the same password in both realms.
+--password) to update them and set the same temporary password in both realms.
 
 This command runs on the portal host because the portal owns Keycloak. The
 species realm defaults to emobase-<species>; use --realm for a custom or shared
@@ -44,8 +44,8 @@ one account is created.`,
 	f := cmd.Flags()
 	f.StringVar(&o.realm, "realm", "", "species realm (default: emobase-<species>)")
 	f.StringVar(&o.email, "email", "", "email; used as the Keycloak username in both realms")
-	f.StringVar(&o.password, "password", "", "permanent password (prompted or generated when omitted)")
-	f.BoolVar(&o.resetPassword, "reset-password", false, "allow existing accounts and set a new shared password")
+	f.StringVar(&o.password, "password", "", "initial temporary password (prompted or generated when omitted)")
+	f.BoolVar(&o.resetPassword, "reset-password", false, "reset existing accounts to a new shared temporary password")
 	f.BoolVar(&o.dryRun, "dry-run", false, "print what would change without changing Keycloak")
 	return cmd
 }
@@ -176,11 +176,11 @@ func (a *App) runAddCoordinator(cmd *cobra.Command, o *coordinatorOpts) error {
 	if !o.dryRun {
 		for _, t := range targets {
 			if t.exists {
-				if err := kc.ResetUserPassword(ctx, t.realm, username, o.password); err != nil {
+				if err := kc.ResetUserPassword(ctx, t.realm, username, o.password, true); err != nil {
 					return fmt.Errorf("reset password in %s: %w", t.realm, err)
 				}
 			} else {
-				if err := kc.CreateUser(ctx, t.realm, username, o.email, o.password); err != nil {
+				if err := kc.CreateUser(ctx, t.realm, username, o.email, o.password, true); err != nil {
 					return fmt.Errorf("create user in %s: %w", t.realm, err)
 				}
 			}
@@ -198,7 +198,8 @@ func (a *App) runAddCoordinator(cmd *cobra.Command, o *coordinatorOpts) error {
 	}
 	fmt.Fprintln(out)
 	fmt.Fprintf(out, "Email / username: %s\n", o.email)
-	fmt.Fprintf(out, "Password: %s\n", displayPassword)
+	fmt.Fprintf(out, "Password: %s %s\n", displayPassword, muted("(temporary)"))
+	fmt.Fprintln(out, muted("Keycloak asks for a new password at first sign-in."))
 	return nil
 }
 

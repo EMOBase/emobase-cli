@@ -150,17 +150,19 @@ func (c *Client) ClientSecret(ctx context.Context, realm, clientID string) (stri
 	return out.Value, nil
 }
 
-// CreateUser creates an enabled user with a permanent password. Keycloak
-// assigns the realm's default roles automatically. The email is optional; when
-// set it is marked verified because the account is provisioned by an operator.
-func (c *Client) CreateUser(ctx context.Context, realm, username, email, password string) error {
+// CreateUser creates an enabled user with an initial password. Keycloak
+// assigns the realm's default roles automatically. When temporary is true,
+// Keycloak asks the user to choose a new password at first sign-in. The email
+// is optional; when set it is marked verified because an operator provisions
+// the account.
+func (c *Client) CreateUser(ctx context.Context, realm, username, email, password string, temporary bool) error {
 	body := map[string]any{
 		"username": username,
 		"enabled":  true,
 		"credentials": []map[string]any{{
 			"type":      "password",
 			"value":     password,
-			"temporary": false,
+			"temporary": temporary,
 		}},
 	}
 	if email != "" {
@@ -172,8 +174,9 @@ func (c *Client) CreateUser(ctx context.Context, realm, username, email, passwor
 	return err
 }
 
-// ResetUserPassword sets a permanent password for an existing user.
-func (c *Client) ResetUserPassword(ctx context.Context, realm, username, password string) error {
+// ResetUserPassword sets a password for an existing user. When temporary is
+// true, Keycloak asks the user to choose a new password at first sign-in.
+func (c *Client) ResetUserPassword(ctx context.Context, realm, username, password string, temporary bool) error {
 	user, err := c.UserByUsername(ctx, realm, username)
 	if err != nil {
 		return err
@@ -184,7 +187,7 @@ func (c *Client) ResetUserPassword(ctx context.Context, realm, username, passwor
 	body := map[string]any{
 		"type":      "password",
 		"value":     password,
-		"temporary": false,
+		"temporary": temporary,
 	}
 	path := fmt.Sprintf("/admin/realms/%s/users/%s/reset-password",
 		url.PathEscape(realm), url.PathEscape(user.ID))

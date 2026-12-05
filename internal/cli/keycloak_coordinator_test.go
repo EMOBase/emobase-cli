@@ -93,6 +93,7 @@ func TestAddCoordinatorDryRun(t *testing.T) {
 		"Portal realm emobase-portal: would be created",
 		"Email / username: jdoe@example.org",
 		"Password: (generated)",
+		"Keycloak asks for a new password at first sign-in.",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output is missing %q:\n%s", want, out)
