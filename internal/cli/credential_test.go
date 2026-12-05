@@ -128,6 +128,33 @@ func TestCredentialListHidesPasswords(t *testing.T) {
 	}
 }
 
+func TestCredentialListOmitsStateColumnWhenHealthy(t *testing.T) {
+	out := renderCredentialList([]credentialRow{
+		{Stack: "portal", Realm: "emobase-portal", User: "coco", Seed: string(stateStored), Source: "/srv/emobase/portal"},
+		{Stack: "Tcas", Realm: "emobase-tcas", User: "coco", Seed: string(stateStored), Source: "/srv/emobase/Tcas"},
+	})
+	if strings.Contains(out, "state") {
+		t.Errorf("healthy fleet view must omit the state column:\n%s", out)
+	}
+	for _, want := range []string{"portal", "emobase-portal", "Tcas", "emobase-tcas"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output is missing %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestCredentialListShowsStateColumnWhenNeeded(t *testing.T) {
+	out := renderCredentialList([]credentialRow{
+		{Stack: "portal", Realm: "emobase-portal", User: "coco", Seed: string(stateStored), Source: "/srv/emobase/portal"},
+		{Stack: "Lsta", Realm: "emobase-lsta", User: "coco", Seed: string(stateTemporary), Source: "/srv/emobase/Lsta"},
+	})
+	for _, want := range []string{"state", "temporary"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output is missing %q:\n%s", want, out)
+		}
+	}
+}
+
 func TestCredentialNamedStackPrintsItsOwnCopy(t *testing.T) {
 	root := credentialFixture(t)
 	out, errb, code := runCLI(t, "--workspace", root, "--no-color", "credential", "show", "tcas")
@@ -304,8 +331,8 @@ func TestCredentialStoredSeedShowsDivergenceWarning(t *testing.T) {
 }
 
 // TestCredentialJSONDetailIncludesStoredPassword pins the state names for
-// --json: a legacy temporary seed is "unused"; a stored permanent seed is
-// "stored".
+// --json: a legacy temporary seed is "temporary"; a stored seed has no seed
+// field at all.
 func TestCredentialJSONDetailIncludesStoredPassword(t *testing.T) {
 	root := credentialFixture(t)
 
@@ -313,16 +340,16 @@ func TestCredentialJSONDetailIncludesStoredPassword(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit = %d, stderr = %s", code, errb)
 	}
-	if !strings.Contains(out, "tcas-own-copy") || !strings.Contains(out, "\"seed\": \"unused\"") {
-		t.Errorf("unused seed should expose the password and state in JSON:\n%s", out)
+	if !strings.Contains(out, "tcas-own-copy") || !strings.Contains(out, "\"seed\": \"temporary\"") {
+		t.Errorf("temporary seed should expose the password and state in JSON:\n%s", out)
 	}
 
 	out, errb, code = runCLI(t, "--workspace", root, "--no-color", "--json", "credential", "show", "dmel")
 	if code != 0 {
 		t.Fatalf("exit = %d, stderr = %s", code, errb)
 	}
-	if !strings.Contains(out, "dmel-seed-456") || !strings.Contains(out, "\"seed\": \"stored\"") {
-		t.Errorf("stored seed should expose the stored password and its state:\n%s", out)
+	if !strings.Contains(out, "dmel-seed-456") || strings.Contains(out, "\"seed\"") {
+		t.Errorf("stored seed should expose the password without a seed field:\n%s", out)
 	}
 }
 

@@ -166,6 +166,10 @@ Run `emobase credential reset <stack>` on the portal host to restore it from
 that stored value if it no longer works. This also converts a legacy temporary
 seed password to a permanent one.
 
+`emobase credential show` omits the state column when every seed has no pending
+password change. A `temporary` state means Keycloak still requires a change;
+`missing` and `unknown` flag seeds that cannot be verified.
+
 `realm create` is only for a realm that must not exist yet. Inspect realms,
 clients and users in the portal Keycloak admin console. A same-host species
 created with `emobase create species` configures its own realm; these commands

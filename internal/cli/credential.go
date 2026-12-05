@@ -18,8 +18,10 @@ import (
 type credentialState string
 
 const (
-	stateUnused  credentialState = "unused"
-	stateStored  credentialState = "stored"
+	stateTemporary credentialState = "temporary"
+	// stateStored is the healthy case: Keycloak has no pending password change.
+	// It renders as an empty cell and is omitted from JSON.
+	stateStored  credentialState = ""
 	stateMissing credentialState = "missing"
 	stateUnknown credentialState = "unknown"
 )
@@ -70,13 +72,14 @@ realm those copies can drift; the output flags that rather than picking one as
 authoritative, because the file cannot tell which copy Keycloak hashed.
 
 Seed passwords are permanent by default and stored for support access. A legacy
-temporary password appears as "unused" until reset. The detail view prints the
-stored value. If it no longer works, run 'emobase credential reset <stack>' on
-the portal host to set it back to the stored value.
+temporary password appears as "temporary" until reset. The detail view prints
+the stored value. If it no longer works, run 'emobase credential reset <stack>'
+on the portal host to set it back to the stored value.
 
-The state is "unused" while a legacy temporary password still requires a change,
-"stored" when Keycloak has no pending password change, "missing" when the user
-does not exist, and "unknown" when Keycloak cannot be read.`,
+The state column appears only when a seed needs attention: "temporary" means
+Keycloak still requires a password change, "missing" means the user does not
+exist, and "unknown" means Keycloak cannot be read. A blank cell means no
+password change is pending; stored rows also omit the JSON seed field.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ws, err := a.Workspace()
@@ -284,7 +287,7 @@ func (a *App) credentialDetail(cmd *cobra.Command, ws *workspace.Workspace, ref 
 // seedCanBeLive reports whether a stored copy could still be the seed password
 // Keycloak accepts. Only then is it worth warning that copies disagree.
 func seedCanBeLive(state credentialState) bool {
-	return state == stateUnused || state == stateStored || state == stateUnknown
+	return state == stateTemporary || state == stateStored || state == stateUnknown
 }
 
 // copiesDiffer reports whether another checkout using the same realm and seed
@@ -309,18 +312,32 @@ func renderCredentialList(rows []credentialRow) string {
 	table := make([][]string, 0, len(rows))
 	divergent := make([]string, 0)
 	seenRealm := map[string]bool{}
+	showState := false
+	for _, r := range rows {
+		if r.Seed != "" {
+			showState = true
+			break
+		}
+	}
 
 	for _, r := range rows {
-		table = append(table, []string{
-			r.Stack, r.Realm, r.User, r.Seed, filepath.Base(r.Source) + "/.env",
-		})
+		row := []string{r.Stack, r.Realm, r.User}
+		if showState {
+			row = append(row, r.Seed)
+		}
+		row = append(row, filepath.Base(r.Source)+"/.env")
+		table = append(table, row)
 		if r.CopyDiffers && seedCanBeLive(credentialState(r.Seed)) && !seenRealm[r.Realm] {
 			seenRealm[r.Realm] = true
 			divergent = append(divergent, r.Realm)
 		}
 	}
 
-	fmt.Fprint(&b, ui.Table([]string{"stack", "realm", "user", "state", "source"}, table))
+	headers := []string{"stack", "realm", "user", "source"}
+	if showState {
+		headers = []string{"stack", "realm", "user", "state", "source"}
+	}
+	fmt.Fprint(&b, ui.Table(headers, table))
 	fmt.Fprintln(&b)
 	fmt.Fprintln(&b, muted("Name a stack to print its password: emobase credential show <stack>"))
 	for _, realm := range divergent {
@@ -337,7 +354,7 @@ func renderCredentialDetail(r credentialRow, adminURL string) string {
 
 	fmt.Fprintf(&b, "user:     %s\n", r.User)
 	switch credentialState(r.Seed) {
-	case stateUnused, stateStored:
+	case stateTemporary, stateStored:
 		fmt.Fprintf(&b, "password: %s\n", r.Password)
 		fmt.Fprintln(&b, muted(credentialResetHint(r, adminURL)))
 	case stateMissing:
@@ -479,9 +496,9 @@ func realmAdmin(ws *workspace.Workspace) *keycloak.Client {
 
 // credentialStatus reports what Keycloak knows about the seed user. UPDATE_PASSWORD
 // is the required action that a temporary password sets, so its presence means
-// the stored password is still an unused legacy temporary one. No required
-// action means the stored password is treated as the permanent seed value; the
-// answer is per realm and user, not per checkout.
+// the stored password is still a temporary one. No required action means the
+// stored password is treated as the permanent seed value; the answer is per
+// realm and user, not per checkout.
 func credentialStatus(ctx context.Context, kc *keycloak.Client, realm, user string) (credentialState, string) {
 	if kc == nil {
 		return stateUnknown, "emobase-portal-deploy/.env has no Keycloak admin credentials"
@@ -498,7 +515,7 @@ func credentialStatus(ctx context.Context, kc *keycloak.Client, realm, user stri
 	}
 	for _, action := range rep.RequiredActions {
 		if strings.EqualFold(action, "UPDATE_PASSWORD") {
-			return stateUnused, ""
+			return stateTemporary, ""
 		}
 	}
 	return stateStored, ""
