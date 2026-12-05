@@ -22,11 +22,11 @@ func (a *App) keycloakCmd() *cobra.Command {
 		Short: "Manage the portal Keycloak",
 		Long: `Manage the Keycloak instance hosted by emobase-portal-deploy.
 
-Realm creation and origin changes require the portal's Keycloak container and
-admin credentials, so they are only available on the portal host. A species
-server can consume the credentials but cannot manage Keycloak.`,
+Realm, user and origin changes require the portal's Keycloak container and admin
+credentials, so they are only available on the portal host. A species server
+can consume the credentials but cannot manage Keycloak.`,
 	}
-	cmd.AddCommand(a.keycloakRealmCmd(), a.keycloakConfigSpeciesCmd())
+	cmd.AddCommand(a.keycloakRealmCmd(), a.keycloakAddCoordinatorCmd(), a.keycloakConfigSpeciesCmd())
 	return cmd
 }
 

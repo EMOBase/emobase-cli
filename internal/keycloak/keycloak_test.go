@@ -36,6 +36,73 @@ func TestClientSecret(t *testing.T) {
 	}
 }
 
+func TestCreateUser(t *testing.T) {
+	var method, path string
+	var body map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/realms/master/protocol/openid-connect/token":
+			_, _ = w.Write([]byte(`{"access_token":"token","expires_in":300}`))
+		case "/admin/realms/ibb/users":
+			method, path = r.Method, r.URL.Path
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Errorf("decode body: %v", err)
+			}
+			w.WriteHeader(http.StatusCreated)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	if err := New(srv.URL, "admin", "pass").CreateUser(t.Context(), "ibb", "jdoe", "jdoe@example.org", "s3cret"); err != nil {
+		t.Fatal(err)
+	}
+	if method != http.MethodPost || path != "/admin/realms/ibb/users" {
+		t.Fatalf("request = %s %s", method, path)
+	}
+	if body["username"] != "jdoe" || body["email"] != "jdoe@example.org" ||
+		body["enabled"] != true || body["emailVerified"] != true {
+		t.Fatalf("body = %#v", body)
+	}
+	credentials, ok := body["credentials"].([]any)
+	if !ok || len(credentials) != 1 {
+		t.Fatalf("credentials = %#v", body["credentials"])
+	}
+	credential, ok := credentials[0].(map[string]any)
+	if !ok || credential["type"] != "password" || credential["value"] != "s3cret" || credential["temporary"] != false {
+		t.Fatalf("credential = %#v", credentials[0])
+	}
+}
+
+func TestCreateUserWithoutEmail(t *testing.T) {
+	var body map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/realms/master/protocol/openid-connect/token":
+			_, _ = w.Write([]byte(`{"access_token":"token","expires_in":300}`))
+		case "/admin/realms/ibb/users":
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Errorf("decode body: %v", err)
+			}
+			w.WriteHeader(http.StatusCreated)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	if err := New(srv.URL, "admin", "pass").CreateUser(t.Context(), "ibb", "jdoe", "", "s3cret"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := body["email"]; ok {
+		t.Fatalf("email must be omitted: %#v", body)
+	}
+	if _, ok := body["emailVerified"]; ok {
+		t.Fatalf("emailVerified must be omitted without an email: %#v", body)
+	}
+}
+
 func TestResetUserPassword(t *testing.T) {
 	var reset map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

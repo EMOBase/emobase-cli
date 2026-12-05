@@ -150,6 +150,28 @@ func (c *Client) ClientSecret(ctx context.Context, realm, clientID string) (stri
 	return out.Value, nil
 }
 
+// CreateUser creates an enabled user with a permanent password. Keycloak
+// assigns the realm's default roles automatically. The email is optional; when
+// set it is marked verified because the account is provisioned by an operator.
+func (c *Client) CreateUser(ctx context.Context, realm, username, email, password string) error {
+	body := map[string]any{
+		"username": username,
+		"enabled":  true,
+		"credentials": []map[string]any{{
+			"type":      "password",
+			"value":     password,
+			"temporary": false,
+		}},
+	}
+	if email != "" {
+		body["email"] = email
+		body["emailVerified"] = true
+	}
+	path := fmt.Sprintf("/admin/realms/%s/users", url.PathEscape(realm))
+	_, err := c.adminDo(ctx, http.MethodPost, path, body, nil)
+	return err
+}
+
 // ResetUserPassword sets a permanent password for an existing user.
 func (c *Client) ResetUserPassword(ctx context.Context, realm, username, password string) error {
 	user, err := c.UserByUsername(ctx, realm, username)

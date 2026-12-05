@@ -19,6 +19,7 @@ the first run, see [README.md](README.md).
 | `emobase species remove <ref> [--purge --yes] [--keep-dir]` | Show (or execute) teardown commands and remove the checkout |
 | `emobase create infra\|portal\|species [code]` | Ask for values, then run the repository's `init.sh`; flags and `--yes` support automation |
 | `emobase keycloak config-species <code>` | Create or repair a species' realm, client, origin and seed user (portal host only) |
+| `emobase keycloak add-coordinator <species>` | Create a community coordinator in the species and portal realms (portal host only) |
 | `emobase keycloak realm create\|add-origin` | Lower-level realm commands: explicit create or add an origin |
 | `emobase sync [--dry-run]` | Create missing databases and update the portal realm origin |
 | `emobase prune [--yes]` | Remove state-owned databases and index prefixes left by deleted stacks |
@@ -144,6 +145,18 @@ when resetting, enter a new password or leave it empty to generate one. It
 prints the species `.env` block. With `--print-create`, it also prints a
 ready-to-run `emobase create species` command. If you decline the reset,
 `COCO_PASSWORD` is shown as `********`.
+
+To give a community coordinator (coco) an account for the species site and the
+portal upload API, use `keycloak add-coordinator`. It always creates both
+accounts, using the email as the Keycloak username and one permanent password:
+
+```bash
+emobase keycloak add-coordinator Tcas --email jdoe@example.org
+```
+
+The email is required because emobase-genomics records the token's email claim
+in its upload audit fields. Existing accounts are only reset with
+`--reset-password` or `--password`.
 
 `realm create` is only for a realm that must not exist yet. Inspect realms,
 clients and users in the portal Keycloak admin console. A same-host species
