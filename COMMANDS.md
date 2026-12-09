@@ -26,7 +26,7 @@ the first run, see [README.md](README.md).
 | `emobase prune [--yes]` | Remove state-owned databases and index prefixes left by deleted stacks |
 | `emobase up [--only <role\|stack>] [--pull]` | Start in dependency order |
 | `emobase down [--only ...]` | Stop dependants first |
-| `emobase update [--only ...] [--no-git] [--skip-migrations]` | Pull, migrate, restart |
+| `emobase update [--only ...] [--no-git] [--skip-migrations]` | Pull, migrate (portal + Directus), restart |
 | `emobase bootstrap [--only ...] [--dry-run]` | Full ordered bring-up from existing `.env` files |
 
 `create` passes its flags to each repository's `init.sh`; see the
@@ -46,6 +46,12 @@ are global.
 
 Commands that create or remove resources track them in the workspace ownership
 ledger; see [Ownership ledger](README.md#ownership-ledger).
+
+`update` applies portal migrations and, for each species, runs `setup-directus`
+only when `directus/schema.yaml`, `directus/scripts/` or
+`directus/extensions/` changed. The applied fingerprint is stored in the
+ownership ledger, so unchanged deployments do not pay for a full Directus
+setup. `--skip-migrations` skips both portal migrations and Directus setup.
 
 ## What `create` writes
 

@@ -172,6 +172,11 @@ func (a *App) updateCmd() *cobra.Command {
 						return err
 					}
 				}
+				if st.Role == workspace.RoleSpecies && !skipMigrations {
+					if err := applyDirectusUpdate(ws, st, r, out); err != nil {
+						return err
+					}
+				}
 				if err := r.Up(st.Dir); err != nil {
 					return err
 				}
@@ -186,7 +191,7 @@ func (a *App) updateCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&only, "only", "", "infra, portal, species, or a species/checkout name")
 	cmd.Flags().BoolVar(&noGit, "no-git", false, "skip git pull")
-	cmd.Flags().BoolVar(&skipMigrations, "skip-migrations", false, "skip portal migrations")
+	cmd.Flags().BoolVar(&skipMigrations, "skip-migrations", false, "skip portal and Directus migrations")
 	cmd.Flags().BoolVar(&skipSmoke, "skip-smoke", false, "skip the portal smoke test")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "print commands without running them")
 	return cmd

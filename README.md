@@ -123,7 +123,7 @@ emobase doctor [--live]               # check the cross-repo configuration
 emobase domain [plan|apply|status]    # change public URLs and Keycloak issuer
 emobase up                            # start in dependency order
 emobase down                          # stop dependants first
-emobase update                        # pull, migrate, restart
+emobase update                        # pull, migrate (portal + Directus), restart
 ```
 
 The full command reference — commands, flags, what `create` writes, the `doctor`

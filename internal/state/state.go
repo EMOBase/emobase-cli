@@ -33,14 +33,15 @@ type Elasticsearch struct {
 
 // Stack is one checkout's ownership record.
 type Stack struct {
-	Role           string         `json:"role"`
-	Name           string         `json:"name"`
-	Dir            string         `json:"dir"`
-	ComposeProject string         `json:"compose_project,omitempty"`
-	Status         string         `json:"status"` // scaffolded, active, pending_cleanup
-	Database       *Database      `json:"database,omitempty"`
-	Realm          *Realm         `json:"realm,omitempty"`
-	Elasticsearch  *Elasticsearch `json:"elasticsearch,omitempty"`
+	Role               string         `json:"role"`
+	Name               string         `json:"name"`
+	Dir                string         `json:"dir"`
+	ComposeProject     string         `json:"compose_project,omitempty"`
+	Status             string         `json:"status"` // scaffolded, active, pending_cleanup
+	Database           *Database      `json:"database,omitempty"`
+	Realm              *Realm         `json:"realm,omitempty"`
+	Elasticsearch      *Elasticsearch `json:"elasticsearch,omitempty"`
+	DirectusConfigHash string         `json:"directus_config_hash,omitempty"`
 }
 
 // File is the workspace ownership ledger.
