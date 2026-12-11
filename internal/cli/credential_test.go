@@ -181,21 +181,21 @@ func TestCredentialNamedStackPrintsItsOwnCopy(t *testing.T) {
 
 func TestCredentialUnknownStateShowsStoredPassword(t *testing.T) {
 	cases := []struct {
-		name    string
-		note    string
-		want    []string
-		notWant []string
+		name          string
+		note          string
+		noLocalPortal bool
+		want          []string
+		notWant       []string
 	}{
 		{
-			name: "remote keycloak without a local portal",
-			note: "no local portal checkout, so the remote Keycloak at https://portal.example.org/keycloak cannot be inspected from here",
+			name:          "remote keycloak without a local portal",
+			note:          "no local portal checkout, so the remote Keycloak at https://portal.example.org/keycloak cannot be inspected from here",
+			noLocalPortal: true,
 			want: []string{
+				"user:     coco",
 				"password: stored-secret",
-				"could not be verified",
-				"remote Keycloak at https://portal.example.org/keycloak cannot be inspected from here",
-				"portal host",
 			},
-			notWant: []string{"unreachable", "admin credentials missing"},
+			notWant: []string{"could not be verified", "remote Keycloak", "no local portal", "portal host", "unreachable", "admin credentials missing"},
 		},
 		{
 			name: "local portal but Keycloak could not be read",
@@ -212,7 +212,7 @@ func TestCredentialUnknownStateShowsStoredPassword(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			row := credentialRow{
 				Stack: "Tcas", Realm: "emobase-tcas", User: "coco",
-				Seed: string(stateUnknown), Password: "stored-secret", VerifyNote: tc.note,
+				Seed: string(stateUnknown), Password: "stored-secret", VerifyNote: tc.note, NoLocalPortal: tc.noLocalPortal,
 			}
 			out := renderCredentialDetail(row, "")
 			for _, want := range tc.want {
@@ -229,7 +229,7 @@ func TestCredentialUnknownStateShowsStoredPassword(t *testing.T) {
 	}
 }
 
-func TestCredentialShowSpeciesOnlyExplainsRemoteKeycloak(t *testing.T) {
+func TestCredentialShowSpeciesOnlyPrintsOnlyStoredLogin(t *testing.T) {
 	root := t.TempDir()
 	mkCLIStack(t, root, "emobase-infra", testInfraCompose, "EMOBASE_INFRA_NETWORK=emobase-infra\nMYSQL_ROOT_PASSWORD=root-secret\n")
 	mkCLIStack(t, root, "emobase-deploy-tcas", testSpeciesCompose, strings.Join([]string{
@@ -252,13 +252,15 @@ func TestCredentialShowSpeciesOnlyExplainsRemoteKeycloak(t *testing.T) {
 	for _, want := range []string{
 		"user:     coco-test",
 		"password: remote-seed-secret",
-		"remote Keycloak at https://portal.example.org/keycloak cannot be inspected from here",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output is missing %q:\n%s", want, out)
 		}
 	}
-	for _, unwanted := range []string{"unreachable", "admin credentials missing"} {
+	if lines := strings.Count(strings.TrimSpace(out), "\n") + 1; lines != 2 {
+		t.Errorf("expected only the user and password lines, got %d:\n%s", lines, out)
+	}
+	for _, unwanted := range []string{"could not be verified", "cannot be inspected", "portal host", "unreachable", "admin credentials missing"} {
 		if strings.Contains(out, unwanted) {
 			t.Errorf("output unexpectedly contains %q:\n%s", unwanted, out)
 		}

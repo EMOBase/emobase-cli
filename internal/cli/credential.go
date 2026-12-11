@@ -39,6 +39,10 @@ type credentialRow struct {
 	// VerifyNote explains an unknown seed state; it is render-only and
 	// never serialized.
 	VerifyNote string `json:"-"`
+	// NoLocalPortal marks a workspace without a portal checkout. The seed
+	// state then cannot be verified from here by design, so the detail
+	// view prints no verification commentary.
+	NoLocalPortal bool `json:"-"`
 }
 
 // seedKey identifies one seed user. Several checkouts can share a realm, and
@@ -246,12 +250,13 @@ func (a *App) collectCredentialRows(ctx context.Context, ws *workspace.Workspace
 			states[key] = state
 		}
 		rows = append(rows, credentialRow{
-			Stack:      credentialLabel(st),
-			Realm:      realm,
-			User:       user,
-			Seed:       string(state),
-			VerifyNote: credentialVerifyNote(ws, st, kc, state),
-			Source:     st.Dir,
+			Stack:         credentialLabel(st),
+			Realm:         realm,
+			User:          user,
+			Seed:          string(state),
+			VerifyNote:    credentialVerifyNote(ws, st, kc, state),
+			NoLocalPortal: ws.Portal == nil,
+			Source:        st.Dir,
 			// Divergent copies matter while a seed password can still be live.
 			// Keycloak cannot verify a stored password, so a stored seed counts
 			// as potentially live.
@@ -274,14 +279,15 @@ func (a *App) credentialDetail(cmd *cobra.Command, ws *workspace.Workspace, ref 
 	kc := realmAdmin(ws)
 	state, _ := credentialStatus(cmd.Context(), kc, realm, user)
 	row := credentialRow{
-		Stack:       credentialLabel(st),
-		Realm:       realm,
-		User:        user,
-		Seed:        string(state),
-		VerifyNote:  credentialVerifyNote(ws, st, kc, state),
-		Source:      st.Dir,
-		CopyDiffers: seedCanBeLive(state) && copiesDiffer(realmStacks(ws), realm, user, pass),
-		Password:    pass,
+		Stack:         credentialLabel(st),
+		Realm:         realm,
+		User:          user,
+		Seed:          string(state),
+		VerifyNote:    credentialVerifyNote(ws, st, kc, state),
+		NoLocalPortal: ws.Portal == nil,
+		Source:        st.Dir,
+		CopyDiffers:   seedCanBeLive(state) && copiesDiffer(realmStacks(ws), realm, user, pass),
+		Password:      pass,
 	}
 
 	if a.JSON {
@@ -372,12 +378,16 @@ func renderCredentialDetail(r credentialRow, adminURL string) string {
 		} else {
 			fmt.Fprintln(&b, "No COCO_PASSWORD is stored in this checkout.")
 		}
-		if note := strings.TrimSpace(r.VerifyNote); note != "" {
-			fmt.Fprintf(&b, "The seed password could not be verified (%s).\n", note)
-		} else {
-			fmt.Fprintln(&b, "The seed password could not be verified from this host.")
+		// Without a local portal the remote Keycloak cannot be inspected
+		// from here by design; print only the stored login.
+		if !r.NoLocalPortal {
+			if note := strings.TrimSpace(r.VerifyNote); note != "" {
+				fmt.Fprintf(&b, "The seed password could not be verified (%s).\n", note)
+			} else {
+				fmt.Fprintln(&b, "The seed password could not be verified from this host.")
+			}
+			fmt.Fprintln(&b, muted("Check the admin login on the portal host with `emobase credential show keycloak`."))
 		}
-		fmt.Fprintln(&b, muted("Check the admin login on the portal host with `emobase credential show keycloak`."))
 	}
 	return b.String()
 }
