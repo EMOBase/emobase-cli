@@ -36,6 +36,9 @@ type credentialRow struct {
 	Source      string `json:"source"`
 	CopyDiffers bool   `json:"copies_differ,omitempty"`
 	Password    string `json:"password,omitempty"`
+	// VerifyNote explains an unknown seed state; it is render-only and
+	// never serialized.
+	VerifyNote string `json:"-"`
 }
 
 // seedKey identifies one seed user. Several checkouts can share a realm, and
@@ -78,8 +81,9 @@ on the portal host to set it back to the stored value.
 
 The state column appears only when a seed needs attention: "temporary" means
 Keycloak still requires a password change, "missing" means the user does not
-exist, and "unknown" means Keycloak cannot be read. A blank cell means no
-password change is pending; stored rows also omit the JSON seed field.`,
+exist, and "unknown" means the seed state could not be verified from this host.
+A blank cell means no password change is pending; stored rows also omit the
+JSON seed field.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ws, err := a.Workspace()
@@ -242,11 +246,12 @@ func (a *App) collectCredentialRows(ctx context.Context, ws *workspace.Workspace
 			states[key] = state
 		}
 		rows = append(rows, credentialRow{
-			Stack:  credentialLabel(st),
-			Realm:  realm,
-			User:   user,
-			Seed:   string(state),
-			Source: st.Dir,
+			Stack:      credentialLabel(st),
+			Realm:      realm,
+			User:       user,
+			Seed:       string(state),
+			VerifyNote: credentialVerifyNote(ws, st, kc, state),
+			Source:     st.Dir,
 			// Divergent copies matter while a seed password can still be live.
 			// Keycloak cannot verify a stored password, so a stored seed counts
 			// as potentially live.
@@ -266,12 +271,14 @@ func (a *App) credentialDetail(cmd *cobra.Command, ws *workspace.Workspace, ref 
 		return fmt.Errorf("%s has no realm credentials", st.Name)
 	}
 
-	state, _ := credentialStatus(cmd.Context(), realmAdmin(ws), realm, user)
+	kc := realmAdmin(ws)
+	state, _ := credentialStatus(cmd.Context(), kc, realm, user)
 	row := credentialRow{
 		Stack:       credentialLabel(st),
 		Realm:       realm,
 		User:        user,
 		Seed:        string(state),
+		VerifyNote:  credentialVerifyNote(ws, st, kc, state),
 		Source:      st.Dir,
 		CopyDiffers: seedCanBeLive(state) && copiesDiffer(realmStacks(ws), realm, user, pass),
 		Password:    pass,
@@ -365,7 +372,11 @@ func renderCredentialDetail(r credentialRow, adminURL string) string {
 		} else {
 			fmt.Fprintln(&b, "No COCO_PASSWORD is stored in this checkout.")
 		}
-		fmt.Fprintln(&b, "The seed password could not be verified (Keycloak unreachable or admin credentials missing).")
+		if note := strings.TrimSpace(r.VerifyNote); note != "" {
+			fmt.Fprintf(&b, "The seed password could not be verified (%s).\n", note)
+		} else {
+			fmt.Fprintln(&b, "The seed password could not be verified from this host.")
+		}
 		fmt.Fprintln(&b, muted("Check the admin login on the portal host with `emobase credential show keycloak`."))
 	}
 	return b.String()
@@ -494,6 +505,29 @@ func realmAdmin(ws *workspace.Workspace) *keycloak.Client {
 	return keycloak.New(base, admin, pass)
 }
 
+// credentialVerifyNote explains an unknown seed state in terms of why it
+// could not be verified from this host. A species-only workspace has no
+// local portal checkout and therefore no admin credentials to inspect the
+// remote Keycloak; that is expected, not a reachability failure.
+func credentialVerifyNote(ws *workspace.Workspace, st *workspace.Stack, kc *keycloak.Client, state credentialState) string {
+	if state != stateUnknown {
+		return ""
+	}
+	if kc != nil {
+		return "Keycloak could not be read"
+	}
+	if ws == nil || ws.Portal == nil {
+		note := "no local portal checkout, so the remote Keycloak cannot be inspected from here"
+		if st != nil {
+			if base, ok := st.Get("KEYCLOAK_PUBLIC_URL"); ok && strings.TrimSpace(base) != "" {
+				note = fmt.Sprintf("no local portal checkout, so the remote Keycloak at %s cannot be inspected from here", strings.TrimRight(strings.TrimSpace(base), "/"))
+			}
+		}
+		return note
+	}
+	return "emobase-portal-deploy/.env has no complete Keycloak admin credentials"
+}
+
 // credentialStatus reports what Keycloak knows about the seed user. UPDATE_PASSWORD
 // is the required action that a temporary password sets, so its presence means
 // the stored password is still a temporary one. No required action means the
@@ -501,7 +535,7 @@ func realmAdmin(ws *workspace.Workspace) *keycloak.Client {
 // realm and user, not per checkout.
 func credentialStatus(ctx context.Context, kc *keycloak.Client, realm, user string) (credentialState, string) {
 	if kc == nil {
-		return stateUnknown, "emobase-portal-deploy/.env has no Keycloak admin credentials"
+		return stateUnknown, "no Keycloak admin credentials available"
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()

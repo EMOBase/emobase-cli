@@ -297,7 +297,7 @@ func previewCases() []previewCase {
 				Seed: string(stateMissing), Source: previewRoot + "/emobase-deploy-ptep", Password: "example-generated-seed",
 			}, "https://auth.example.org/keycloak/admin/")
 		}},
-		{Name: "credential-detail-unknown", Group: "credential", Description: "Keycloak unreachable", Render: func() string {
+		{Name: "credential-detail-unknown", Group: "credential", Description: "Seed state unknown", Render: func() string {
 			return renderCredentialDetail(credentialRow{
 				Stack: "Dmel", Realm: "emobase-dmel", User: "coco",
 				Seed: string(stateUnknown), Source: previewRoot + "/emobase-deploy-dmel", Password: "example-generated-seed",
