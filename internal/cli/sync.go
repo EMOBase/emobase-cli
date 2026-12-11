@@ -51,6 +51,11 @@ sync never deletes resources. Use prune for state-owned cleanup.`,
 					}
 				}
 				if st.Role == workspace.RolePortal {
+					if err := r.CreateDatabase(ws.Infra.Dir, "keycloak"); err != nil {
+						return err
+					}
+				}
+				if st.Role == workspace.RolePortal {
 					if err := ensureStackRealm(cmd.Context(), r, ws, st); err != nil {
 						return err
 					}

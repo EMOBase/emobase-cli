@@ -1,10 +1,13 @@
 package cli
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/EMOBase/emobase-cli/internal/checks"
+	"github.com/EMOBase/emobase-cli/internal/envfile"
+	"github.com/EMOBase/emobase-cli/internal/workspace"
 )
 
 func TestKeycloakProbeHint(t *testing.T) {
@@ -49,6 +52,33 @@ func TestKeycloakProbeHint(t *testing.T) {
 				t.Fatalf("hint = %q, want %q", hint, tc.hint)
 			}
 		})
+	}
+}
+
+func TestNeededDatabasesScopesKeycloakToPortal(t *testing.T) {
+	mkStack := func(role workspace.Role, name, env string) *workspace.Stack {
+		return &workspace.Stack{
+			Role: role, Name: name, Dir: "/srv/" + name,
+			Env: envfile.Parse("/srv/"+name+"/.env", env), EnvPath: "/srv/" + name + "/.env",
+		}
+	}
+	species := mkStack(workspace.RoleSpecies, "Tcas", "DIRECTUS_DB_DATABASE=directus_tcas\n")
+
+	only := neededDatabases(&workspace.Workspace{Species: []*workspace.Stack{species}})
+	wantOnly := map[string]string{"directus_tcas": "species:Tcas"}
+	if !reflect.DeepEqual(only, wantOnly) {
+		t.Fatalf("species-only needed = %v, want %v (no keycloak database)", only, wantOnly)
+	}
+
+	portal := mkStack(workspace.RolePortal, "portal", "EMOBASE_GENOMICS_MYSQL__DATABASE=emobase_genomics\n")
+	withPortal := neededDatabases(&workspace.Workspace{Portal: portal, Species: []*workspace.Stack{species}})
+	wantPortal := map[string]string{
+		"keycloak":         "portal",
+		"emobase_genomics": "portal",
+		"directus_tcas":    "species:Tcas",
+	}
+	if !reflect.DeepEqual(withPortal, wantPortal) {
+		t.Fatalf("with-portal needed = %v, want %v", withPortal, wantPortal)
 	}
 }
 

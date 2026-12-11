@@ -58,6 +58,30 @@ func TestEnsureStackRealmDryRun(t *testing.T) {
 	}
 }
 
+func TestEnsurePortalDatabaseDryRun(t *testing.T) {
+	infra := realmStack(workspace.RoleInfra, "/srv/emobase/emobase-infra", "", "", "", "")
+	portal := &workspace.Stack{
+		Role: workspace.RolePortal, Name: "portal", Dir: "/srv/emobase/emobase-portal-deploy",
+		Env:     envfile.Parse("/srv/emobase/emobase-portal-deploy/.env", "EMOBASE_GENOMICS_MYSQL__DATABASE=emobase_genomics\n"),
+		EnvPath: "/srv/emobase/emobase-portal-deploy/.env",
+	}
+	ws := &workspace.Workspace{Infra: infra, Portal: portal}
+	var out bytes.Buffer
+	r := &scaffold.Runner{DryRun: true, Stdout: &out, Stderr: &out}
+
+	if err := ensurePortalDatabase(r, ws, portal); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"./scripts/create-database.sh emobase_genomics",
+		"./scripts/create-database.sh keycloak",
+	} {
+		if !bytes.Contains(out.Bytes(), []byte(want)) {
+			t.Errorf("out missing %q:\n%s", want, out.String())
+		}
+	}
+}
+
 func TestEnsureStackRealmForSpeciesDryRun(t *testing.T) {
 	portal := realmStack(workspace.RolePortal, "/srv/emobase/emobase-portal-deploy",
 		"emobase-portal", "emobase-portal-client", "portal-secret", "https://portal.example.org")

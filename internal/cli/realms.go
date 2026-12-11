@@ -87,8 +87,8 @@ func stackRealm(st *workspace.Stack) (realm, clientID, clientSecret, cocoUser, c
 	return realm, clientID, clientSecret, cocoUser, cocoPass, true
 }
 
-// ensurePortalDatabase creates the portal's MySQL database. Infra no longer
-// creates application databases.
+// ensurePortalDatabase creates the portal's MySQL databases (genomics and
+// keycloak). Infra no longer creates application databases.
 func ensurePortalDatabase(r *scaffold.Runner, ws *workspace.Workspace, st *workspace.Stack) error {
 	if ws.Infra == nil {
 		return fmt.Errorf("no emobase-infra checkout found")
@@ -97,7 +97,10 @@ func ensurePortalDatabase(r *scaffold.Runner, ws *workspace.Workspace, st *works
 	if strings.TrimSpace(db) == "" {
 		return fmt.Errorf("%s has no EMOBASE_GENOMICS_MYSQL__DATABASE", st.Name)
 	}
-	return r.CreateDatabase(ws.Infra.Dir, db)
+	if err := r.CreateDatabase(ws.Infra.Dir, db); err != nil {
+		return err
+	}
+	return r.CreateDatabase(ws.Infra.Dir, "keycloak")
 }
 
 // ensureStackRealm creates or updates the stack's own realm and origin. The

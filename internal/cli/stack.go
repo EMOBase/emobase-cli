@@ -67,6 +67,14 @@ func (a *App) upCmd() *cobra.Command {
 					if !dryRun && !infraServiceRunning(cmd.Context(), ws, "mysql") {
 						return fmt.Errorf("the portal requires the shared infrastructure; start it first with: emobase up --only infra")
 					}
+					if err := ensurePortalDatabase(r, ws, st); err != nil {
+						return err
+					}
+					if !dryRun {
+						if err := markDatabaseCreated(ws, st, true); err != nil {
+							return err
+						}
+					}
 					// Keycloak lives in the portal; start it before creating
 					// or updating the portal realm.
 					if err := r.UpService(st.Dir, "keycloak"); err != nil {
@@ -79,16 +87,6 @@ func (a *App) upCmd() *cobra.Command {
 				if !dryRun {
 					if err := markRealmCreated(ws, st, true); err != nil {
 						return err
-					}
-				}
-				if st.Role == workspace.RolePortal {
-					if err := ensurePortalDatabase(r, ws, st); err != nil {
-						return err
-					}
-					if !dryRun {
-						if err := markDatabaseCreated(ws, st, true); err != nil {
-							return err
-						}
 					}
 				}
 				if err := r.Up(st.Dir); err != nil {

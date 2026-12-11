@@ -88,19 +88,7 @@ func addLiveChecks(ctx context.Context, ws *workspace.Workspace, rep *checks.Rep
 			for _, d := range dbs {
 				have[strings.ToLower(d)] = true
 			}
-			need := map[string]string{"keycloak": "infra"}
-			if ws.Portal != nil {
-				db := "emobase_genomics"
-				if v, ok := ws.Portal.Get("EMOBASE_GENOMICS_MYSQL__DATABASE"); ok && v != "" {
-					db = v
-				}
-				need[strings.ToLower(db)] = "portal"
-			}
-			for _, sp := range ws.Species {
-				if db, ok := sp.Get("DIRECTUS_DB_DATABASE"); ok && db != "" {
-					need[strings.ToLower(db)] = checks.ScopeOf(sp)
-				}
-			}
+			need := neededDatabases(ws)
 			for db, scope := range need {
 				if have[db] {
 					continue
@@ -219,6 +207,28 @@ func addLiveChecks(ctx context.Context, ws *workspace.Workspace, rep *checks.Rep
 		}
 		probeKeycloakFromApp(ctx, sp, rep)
 	}
+}
+
+// neededDatabases returns the MySQL databases this host's stacks need,
+// keyed by lowercase database name with the owning scope as value. The
+// keycloak database belongs to the portal, so a species-only workspace
+// does not need (or create) it.
+func neededDatabases(ws *workspace.Workspace) map[string]string {
+	need := map[string]string{}
+	if ws.Portal != nil {
+		need["keycloak"] = "portal"
+		db := "emobase_genomics"
+		if v, ok := ws.Portal.Get("EMOBASE_GENOMICS_MYSQL__DATABASE"); ok && v != "" {
+			db = v
+		}
+		need[strings.ToLower(db)] = "portal"
+	}
+	for _, sp := range ws.Species {
+		if db, ok := sp.Get("DIRECTUS_DB_DATABASE"); ok && db != "" {
+			need[strings.ToLower(db)] = checks.ScopeOf(sp)
+		}
+	}
+	return need
 }
 
 // keycloakContainerRunning checks the portal Keycloak. Keycloak is part of
