@@ -79,9 +79,6 @@ func (a *App) collectStatus(ctx context.Context, ws *workspace.Workspace) status
 	for _, st := range ws.All() {
 		row := statusStack{Role: string(st.Role), Name: st.Name, Dir: st.Dir}
 		row.URL, _ = st.Get("PUBLIC_SERVER")
-		if st.Role == workspace.RoleInfra {
-			row.URL, _ = st.Get("KEYCLOAK_PUBLIC_URL")
-		}
 		containers, err := live.ComposePS(ctx, st.Dir)
 		if err != nil {
 			row.Detail = "not created"

@@ -53,7 +53,7 @@ func stackOverview(ws *workspace.Workspace) string {
 		rows = append(rows, []string{string(st.Role), st.Name, env(urlKey), env(realmKey), env(dbKey), env(portKey), state})
 	}
 	if ws.Infra != nil {
-		add(ws.Infra, "KEYCLOAK_PUBLIC_URL", "KEYCLOAK_REALM", "", "KEYCLOAK_HOST_PORT")
+		add(ws.Infra, "", "", "", "")
 	}
 	if ws.Portal != nil {
 		add(ws.Portal, "PUBLIC_SERVER", "KEYCLOAK_REALM", "EMOBASE_GENOMICS_MYSQL__DATABASE", "HTTP_PORT")

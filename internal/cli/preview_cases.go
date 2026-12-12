@@ -11,11 +11,6 @@ import (
 const previewRoot = "/srv/emobase"
 
 const infraEnv = `MYSQL_ROOT_PASSWORD=root-secret
-KEYCLOAK_PUBLIC_URL=https://auth.example.org/keycloak
-KEYCLOAK_INTERNAL_URL=http://keycloak:8080/keycloak
-KEYCLOAK_HOST_PORT=8181
-KEYCLOAK_ADMIN=admin
-KEYCLOAK_ADMIN_PASSWORD=admin-secret
 EMOBASE_INFRA_NETWORK=emobase-infra
 `
 
@@ -96,8 +91,6 @@ func healthyWorkspace() *workspace.Workspace {
 
 func findingsWorkspace() *workspace.Workspace {
 	ws := healthyWorkspace()
-	infra := ws.Infra
-	infra.Env.Set("KEYCLOAK_ADMIN_PASSWORD", "")
 	ws.Portal.Env.Set("MYSQL_ROOT_PASSWORD", "wrong-secret")
 
 	tcas := ws.Species[0]
