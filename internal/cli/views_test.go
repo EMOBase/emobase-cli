@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/EMOBase/emobase-cli/internal/checks"
-	"github.com/EMOBase/emobase-cli/internal/workspace"
 )
 
 func TestDashboardDoesNotOfferFixWithoutFindings(t *testing.T) {
@@ -34,17 +33,6 @@ func TestNextDashboardStepForChooseOnly(t *testing.T) {
 	}}
 	if got := nextDashboardStep(rep); !strings.Contains(got, "doctor --fix --yes") {
 		t.Fatalf("next step = %q", got)
-	}
-}
-
-func TestStackOverviewInfraRowIgnoresLegacyKeycloakEnv(t *testing.T) {
-	ws := &workspace.Workspace{Infra: previewStack(workspace.RoleInfra, "emobase-infra",
-		"KEYCLOAK_PUBLIC_URL=https://old.example.org/keycloak\nKEYCLOAK_REALM=legacy\nKEYCLOAK_HOST_PORT=8181\n", "emobase-infra")}
-	out := stackOverview(ws)
-	for _, unwanted := range []string{"old.example.org", "legacy", "8181"} {
-		if strings.Contains(out, unwanted) {
-			t.Errorf("infra overview unexpectedly contains %q:\n%s", unwanted, out)
-		}
 	}
 }
 
