@@ -227,14 +227,12 @@ stack's `.env`:
 | `portal-web` | `EMOBASE_PORTAL_WEB_IMAGE` | portal |
 | `species-web` | `EMOBASE_WEB_IMAGE` | every species, or one with `--only` |
 | `ontologyservice` | `ONTOLOGYSERVICE_IMAGE` | every species, or one with `--only` |
-| `imageservice` | `IMAGESERVICE_IMAGE` | every species, or one with `--only` |
-| `phenotypeservice` | `PHENOTYPESERVICE_IMAGE` | every species, or one with `--only` |
-| `goannotationservice` | `GOANNOTATIONSERVICE_IMAGE` | every species, or one with `--only` |
-| `publicationservice` | `PUBLICATIONSERVICE_IMAGE` | every species, or one with `--only` |
+| `annotation` | `ANNOTATION_IMAGE` | every species, or one with `--only` |
 | `oba` | `OBA_IMAGE` | Tcas-overlay species, or one with `--only` |
 
 The full repository names (`emobase-genomics`, `emobase-portal-web`,
-`emobase-web`) are accepted as target aliases, as is `web` for `species-web`.
+`emobase-web`, `emobase-annotation`) are accepted as target aliases, as is
+`web` for `species-web` and `annotation-service` for `annotation`.
 `oba` is only available when the stack's `COMPOSE_FILE` includes
 `compose.tcas.yml`.
 

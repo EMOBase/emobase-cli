@@ -191,10 +191,7 @@ func previewImageRows(overrides, all bool) []imageRow {
 	}
 	services := []imageRow{
 		{Target: "ontologyservice", Variable: "ONTOLOGYSERVICE_IMAGE", Image: "ghcr.io/emobase/ibb-ontologyservice:v1.6.2", Source: imageSourceDefault, Default: "ghcr.io/emobase/ibb-ontologyservice:v1.6.2", Role: "species", Checkout: "emobase-deploy-tcas"},
-		{Target: "imageservice", Variable: "IMAGESERVICE_IMAGE", Image: "ghcr.io/emobase/ibb-imageservice:v1.6.2", Source: imageSourceDefault, Default: "ghcr.io/emobase/ibb-imageservice:v1.6.2", Role: "species", Checkout: "emobase-deploy-tcas"},
-		{Target: "phenotypeservice", Variable: "PHENOTYPESERVICE_IMAGE", Image: "ghcr.io/emobase/ibb-phenotypeservice:v1.6.1", Source: imageSourceDefault, Default: "ghcr.io/emobase/ibb-phenotypeservice:v1.6.1", Role: "species", Checkout: "emobase-deploy-tcas"},
-		{Target: "goannotationservice", Variable: "GOANNOTATIONSERVICE_IMAGE", Image: "ghcr.io/emobase/ibb-goannotationservice:v1.6.1", Source: imageSourceDefault, Default: "ghcr.io/emobase/ibb-goannotationservice:v1.6.1", Role: "species", Checkout: "emobase-deploy-tcas"},
-		{Target: "publicationservice", Variable: "PUBLICATIONSERVICE_IMAGE", Image: "ghcr.io/emobase/ibb-publicationservice:v1.6.1", Source: imageSourceDefault, Default: "ghcr.io/emobase/ibb-publicationservice:v1.6.1", Role: "species", Checkout: "emobase-deploy-tcas"},
+		{Target: "annotation", Variable: "ANNOTATION_IMAGE", Image: "ghcr.io/emobase/emobase-annotation:main", Source: imageSourceDefault, Default: "ghcr.io/emobase/emobase-annotation:main", Role: "species", Checkout: "emobase-deploy-tcas"},
 		{Target: "oba", Variable: "OBA_IMAGE", Image: "jboss/base-jdk:7", Source: imageSourceDefault, Default: "jboss/base-jdk:7", Role: "species", Checkout: "emobase-deploy-tcas"},
 	}
 	if overrides {
@@ -358,7 +355,7 @@ func previewCases() []previewCase {
 			}, "left genomics unchanged in emobase-portal-deploy: EMOBASE_GENOMICS_IMAGE has no Compose fallback")
 		}},
 		{Name: "image-nochange", Group: "image", Description: "set or reset made no edit", Render: func() string {
-			t, _ := findImageTarget("publicationservice")
+			t, _ := findImageTarget("annotation")
 			return renderImageChanges(t, nil)
 		}},
 		{Name: "image-reset-no-fallback", Group: "image", Description: "reset refused because Compose has no fallback", Render: func() string {

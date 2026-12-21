@@ -47,14 +47,8 @@ var managedImages = []imageTarget{
 
 	{Name: "ontologyservice", Variable: "ONTOLOGYSERVICE_IMAGE", Role: workspace.RoleSpecies, Group: imageGroupService,
 		Aliases: []string{"ontology", "ontology-service"}},
-	{Name: "imageservice", Variable: "IMAGESERVICE_IMAGE", Role: workspace.RoleSpecies, Group: imageGroupService,
-		Aliases: []string{"image-service"}},
-	{Name: "phenotypeservice", Variable: "PHENOTYPESERVICE_IMAGE", Role: workspace.RoleSpecies, Group: imageGroupService,
-		Aliases: []string{"phenotype", "phenotype-service"}},
-	{Name: "goannotationservice", Variable: "GOANNOTATIONSERVICE_IMAGE", Role: workspace.RoleSpecies, Group: imageGroupService,
-		Aliases: []string{"goannotation", "go-annotation", "go-annotation-service"}},
-	{Name: "publicationservice", Variable: "PUBLICATIONSERVICE_IMAGE", Role: workspace.RoleSpecies, Group: imageGroupService,
-		Aliases: []string{"publication", "publication-service"}},
+	{Name: "annotation", Variable: "ANNOTATION_IMAGE", Role: workspace.RoleSpecies, Group: imageGroupService,
+		Aliases: []string{"emobase-annotation", "annotation-service"}},
 	{Name: "oba", Variable: "OBA_IMAGE", Role: workspace.RoleSpecies, Group: imageGroupService,
 		ComposeFile: "compose.tcas.yml", Aliases: []string{"oba-image"}},
 }

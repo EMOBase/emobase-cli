@@ -25,14 +25,8 @@ const (
     image: ${EMOBASE_WEB_IMAGE:-ghcr.io/emobase/emobase-web:dev}
   ontologyservice:
     image: ${ONTOLOGYSERVICE_IMAGE:-ghcr.io/emobase/ibb-ontologyservice:v1.6.2}
-  imageservice:
-    image: ${IMAGESERVICE_IMAGE:-ghcr.io/emobase/ibb-imageservice:v1.6.2}
-  phenotypeservice:
-    image: ${PHENOTYPESERVICE_IMAGE:-ghcr.io/emobase/ibb-phenotypeservice:v1.6.1}
-  goannotationservice:
-    image: ${GOANNOTATIONSERVICE_IMAGE:-ghcr.io/emobase/ibb-goannotationservice:v1.6.1}
-  publicationservice:
-    image: ${PUBLICATIONSERVICE_IMAGE:-ghcr.io/emobase/ibb-publicationservice:v1.6.1}
+  annotation:
+    image: ${ANNOTATION_IMAGE:-ghcr.io/emobase/emobase-annotation:main}
 `
 	imageTcasOverlay = `services:
   oba:
@@ -136,11 +130,14 @@ func TestImageListAllJSONIncludesServices(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &rows); err != nil {
 		t.Fatalf("invalid JSON: %v\n%s", err, out)
 	}
-	if len(rows) != 15 {
-		t.Fatalf("rows = %d, want 15", len(rows))
+	if len(rows) != 9 {
+		t.Fatalf("rows = %d, want 9", len(rows))
 	}
 	if row := findImageRow(rows, "emobase-deploy-tcas", "ONTOLOGYSERVICE_IMAGE"); row == nil || row.Image != "ghcr.io/emobase/ibb-ontologyservice:v1.6.2" {
 		t.Fatalf("ontology row = %#v", row)
+	}
+	if row := findImageRow(rows, "emobase-deploy-tcas", "ANNOTATION_IMAGE"); row == nil || row.Image != "ghcr.io/emobase/emobase-annotation:main" || row.Default != "ghcr.io/emobase/emobase-annotation:main" {
+		t.Fatalf("annotation row = %#v", row)
 	}
 	if row := findImageRow(rows, "emobase-deploy-tcas", "OBA_IMAGE"); row == nil || row.Image != "openjdk:7" {
 		t.Fatalf("oba row = %#v", row)
@@ -304,6 +301,18 @@ func TestImageAllIncludesServiceImagesAndTcasOverlay(t *testing.T) {
 	}
 	if row := findImageRow(rows, "emobase-deploy-dmel", "OBA_IMAGE"); row != nil {
 		t.Fatalf("dmel has no Tcas overlay but an OBA row: %#v", row)
+	}
+}
+
+func TestImageAllIncludesAnnotationService(t *testing.T) {
+	_, ws := imageFixture(t)
+	rows := imageRows(ws, true)
+
+	for _, checkout := range []string{"emobase-deploy-tcas", "emobase-deploy-dmel"} {
+		row := findImageRow(rows, checkout, "ANNOTATION_IMAGE")
+		if row == nil || row.Image != "ghcr.io/emobase/emobase-annotation:main" || row.Source != imageSourceDefault {
+			t.Fatalf("annotation row for %s = %#v", checkout, row)
+		}
 	}
 }
 
@@ -525,6 +534,15 @@ func TestSpeciesWebAliases(t *testing.T) {
 		target, ok := findImageTarget(name)
 		if !ok || target.Name != "species-web" {
 			t.Errorf("findImageTarget(%q) = %q, %v", name, target.Name, ok)
+		}
+	}
+}
+
+func TestAnnotationAliases(t *testing.T) {
+	for _, name := range []string{"annotation", "emobase-annotation", "annotation-service"} {
+		target, ok := findImageTarget(name)
+		if !ok || target.Name != "annotation" || target.Variable != "ANNOTATION_IMAGE" {
+			t.Errorf("findImageTarget(%q) = %#v, %v", name, target, ok)
 		}
 	}
 }
