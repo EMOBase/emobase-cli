@@ -21,6 +21,40 @@ func validChannel(channel string) bool {
 	return channel == channelMain || channel == channelDev
 }
 
+func setupKind(channel string) string {
+	switch channel {
+	case channelMain:
+		return "production"
+	case channelDev:
+		return "development"
+	default:
+		return "mixed"
+	}
+}
+
+func setupLabel(channel string) string {
+	switch channel {
+	case channelMain:
+		return "production (main)"
+	case channelDev:
+		return "development (dev)"
+	default:
+		return "mixed (stacks are on different branches)"
+	}
+}
+
+func setupLabelForWorkspace(ws *workspace.Workspace) string {
+	channel, ok := resolveChannel(ws)
+	if !ok {
+		return setupLabel("")
+	}
+	return setupLabel(channel)
+}
+
+func renderSetupHeader(ws *workspace.Workspace) string {
+	return "Setup: " + setupLabelForWorkspace(ws) + "\n"
+}
+
 type branchRule struct {
 	Role workspace.Role
 	Main string
@@ -133,9 +167,9 @@ func channelInconsistencyMessage(ws *workspace.Workspace) string {
 		parts = append(parts, fmt.Sprintf("%s on %s", st.Name, branchLabel(gitBranch(st.Dir))))
 	}
 	if len(parts) == 0 {
-		return "deployment stacks do not match a single channel"
+		return "stacks do not match a single setup"
 	}
-	return "stacks are not on a consistent channel: " + strings.Join(parts, ", ")
+	return "stacks are not on a consistent setup: " + strings.Join(parts, ", ")
 }
 
 // imageTag returns the tag of an image reference, or "" when it has none or
@@ -252,7 +286,7 @@ func addChannelFindings(ws *workspace.Workspace, rep *checks.Report) {
 	if _, ok := resolveChannel(ws); !ok {
 		rep.Add(checks.Advisory("channel.stacks", "workspace", checks.Warn,
 			channelInconsistencyMessage(ws),
-			"run `emobase switch main` or `emobase switch dev`"))
+			"run `emobase switch main` (production) or `emobase switch dev` (development)"))
 		return
 	}
 	for _, d := range channelDrifts(ws) {
@@ -263,7 +297,7 @@ func addChannelFindings(ws *workspace.Workspace, rep *checks.Report) {
 		stack, variable := d.Stack, d.Variable
 		expected, old, target := d.Expected, d.Actual, d.Target
 		rep.Add(checks.Action("channel.image", scope, checks.Warn, checks.FixSafe,
-			fmt.Sprintf("%s image %s does not match channel %s (expected %s)", target, channelActual(d), d.Channel, expected),
+			fmt.Sprintf("%s image %s does not match the %s setup (expected %s)", target, channelActual(d), setupKind(d.Channel), expected),
 			fmt.Sprintf("run `emobase doctor --fix` or `emobase image reset %s`", target),
 			func() ([]checks.Change, error) {
 				if stack.MissingEnv {
@@ -317,7 +351,7 @@ func liveChannelFindings(st *workspace.Stack, channel string, containers []live.
 		}
 		seen[c.Image] = true
 		findings = append(findings, checks.Advisory("channel.live", checks.ScopeOf(st), checks.Warn,
-			fmt.Sprintf("%s container %s runs %s but channel %s expects %s", st.Name, c.Service, c.Image, channel, expected),
+			fmt.Sprintf("%s container %s runs %s but the %s setup expects %s", st.Name, c.Service, c.Image, setupKind(channel), expected),
 			fmt.Sprintf("run `emobase update --no-git --only %s` or `emobase up --pull --only %s`", st.Name, st.Name)))
 	}
 	return findings
@@ -351,7 +385,7 @@ func addLiveChannelChecks(ctx context.Context, ws *workspace.Workspace, rep *che
 func channelWarnings(ws *workspace.Workspace, stacks []*workspace.Stack) []string {
 	channel, ok := resolveChannel(ws)
 	if !ok {
-		return []string{channelInconsistencyMessage(ws) + "; run `emobase switch main` or `emobase switch dev`"}
+		return []string{channelInconsistencyMessage(ws) + "; run `emobase switch main` (production) or `emobase switch dev` (development)"}
 	}
 	selected := map[*workspace.Stack]bool{}
 	for _, st := range stacks {
@@ -362,8 +396,8 @@ func channelWarnings(ws *workspace.Workspace, stacks []*workspace.Stack) []strin
 		if !selected[d.Stack] || d.Status != "drift" {
 			continue
 		}
-		warnings = append(warnings, fmt.Sprintf("%s: %s image %s does not match channel %s (expected %s)",
-			d.Stack.Name, d.Target, channelActual(d), channel, d.Expected))
+		warnings = append(warnings, fmt.Sprintf("%s: %s image %s does not match the %s setup (expected %s)",
+			d.Stack.Name, d.Target, channelActual(d), setupKind(channel), d.Expected))
 	}
 	return warnings
 }
@@ -373,7 +407,7 @@ func renderChannelWarnings(warnings []string) string {
 		return ""
 	}
 	var b strings.Builder
-	fmt.Fprintln(&b, title("Channel warnings"))
+	fmt.Fprintln(&b, title("Setup warnings"))
 	for _, w := range warnings {
 		fmt.Fprintf(&b, "  %s %s\n", ui.Severity(checks.Warn), w)
 	}

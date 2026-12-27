@@ -8,13 +8,13 @@ the first run, see [README.md](README.md).
 | Command | What it does |
 | --- | --- |
 | `emobase` | Workspace dashboard: stacks, shared URLs, findings |
-| `emobase doctor [--fix] [--yes] [--live] [--strict] [--json]` | Static (and optionally runtime) cross-repo checks, including image channel drift; `--fix` applies safe repairs; `--strict` fails on warnings |
+| `emobase doctor [--fix] [--yes] [--live] [--strict] [--json]` | Static (and optionally runtime) cross-repo checks, including setup image drift; `--fix` applies safe repairs; `--strict` fails on warnings |
 | `emobase status` | Live containers, Docker network, MySQL databases, realms and HTTP status |
 | `emobase credential show [stack\|keycloak]` | Seed users per realm plus the Keycloak admin (`keycloak`); passwords only when a stack is named |
 | `emobase credential reset <stack>` | Reset the seed password to the `COCO_PASSWORD` stored in that checkout (portal host only) |
 | `emobase domain [plan\|apply\|status]` | Review and update public URLs, the Keycloak issuer and realm origins |
 | `emobase image [list\|set\|reset]` | View or change the portal and species container images |
-| `emobase switch <main\|dev> [--no-git] [--dry-run]` | Switch every stack to a deployment channel and align rolling images |
+| `emobase switch <main\|dev> [--no-git] [--dry-run]` | Switch every stack to the production (`main`) or development (`dev`) setup |
 | `emobase species list` | List discovered species checkouts |
 | `emobase species add [code]` | Same as `emobase create species` |
 | `emobase species setup <ref>` | Create DB, initialise Directus, start |
@@ -239,10 +239,10 @@ The full repository names (`emobase-genomics`, `emobase-portal-web`,
 
 By default `emobase image` lists the main app images plus any supporting service
 image that has an explicit override. `--all` also lists the supporting services
-that still use their defaults. The `channel` and `sync` columns show the
-resolved workspace channel (or `mixed` while stacks disagree) and whether the
-image tag matches (`ok`, `drift`, `pinned`, `exempt` or `local`). The `default`
-column is `yes` when the effective image
+that still use their defaults. The `setup` and `sync` columns show the
+resolved setup (`production`, `development` or `mixed` while stacks
+disagree) and whether the image matches (`ok`, `drift`, `pinned`, `exempt` or
+`local`). The `default` column is `yes` when the effective image
 equals the `${VAR:-default}` fallback declared in the Compose file, and `no` when
 `.env` overrides it. It is `-` when Compose declares no fallback. An empty value
 in `.env` is treated the same as unset, matching Compose.
@@ -255,17 +255,17 @@ emobase image set species-web emobase-web:local    # every species stack
 emobase image set species-web emobase-web:local --only Tcas
 emobase image set ontologyservice ghcr.io/emobase/ibb-ontologyservice:test
 emobase image set oba azul/zulu-openjdk:7 --only Tcas
-emobase image reset genomics                       # back to the stack channel tag
+emobase image reset genomics                       # back to the setup image
 emobase image reset species-web --only Tcas
 emobase image reset --all                          # every managed override
 ```
 
-`set` updates the key in place, or appends it when absent. Setting a channel
-image to a tag that differs from the workspace channel image is allowed but
-prints a warning. For channel-managed images (`genomics`, `portal-web`,
-`species-web`, `annotation`), `reset` writes the resolved channel image
-explicitly to `.env`; it refuses while stacks disagree on a channel. For pinned
-or exempt targets (`ontologyservice`, `oba`),
+`set` updates the key in place, or appends it when absent. Setting a
+setup-managed image to a tag that differs from the current setup image is
+allowed but prints a warning. For setup-managed images
+(`genomics`, `portal-web`, `species-web`, `annotation`), `reset` writes the
+production or development setup image explicitly to `.env`; it refuses
+while stacks disagree. For pinned or exempt targets (`ontologyservice`, `oba`),
 `reset` removes the override so Compose uses its own default. `reset --all`
 applies the same rules across the workspace and saves each affected `.env` once.
 When a pinned target has no Compose fallback, a targeted reset refuses and
@@ -274,45 +274,27 @@ and ordering and keep a `.env.bak` copy. `reset --all` cannot be combined with a
 target or `--only`. Neither recreates containers: run `emobase up --pull --only
 portal` (or the affected checkout or `--only species`) to apply the change.
 
-### Deployment channels
+### Production and development setups
 
-The channel is inferred from the checkout branches; nothing is stored in
-`.emobase/state.json`. Each stack role has a built-in branch per channel:
-
-| Stack | `main` channel branch | `dev` channel branch |
-| --- | --- | --- |
-| infra (`emobase-infra`) | `main` | `main` |
-| portal (`emobase-portal-deploy`) | `main` | `main` |
-| species (`emobase-deploy`) | `main` | `dev` |
-
-The workspace channel is the one all stacks agree on. If stacks disagree (for
-example one species is on `main` and another on `dev`, or a checkout is on a
-feature branch), `doctor` reports a single `channel.stacks` warning and does not
-check images until the stacks agree. A portal-only workspace defaults to
-`main`.
-
-`emobase switch <channel>` checks out the table's branch for every stack and
-aligns rolling EMOBase images in `.env` to the channel image list. It refuses
-if the required branch is missing. Apply the switch with
-`emobase update --no-git`, which pulls the new images, runs migrations and
-restarts the stacks. `emobase doctor --fix` aligns drifted images to the
-resolved channel; switching branches is done by `emobase switch`.
-
-| Target | `main` channel | `dev` channel |
-| --- | --- | --- |
-| `species-web` | `emobase-web:main` | `emobase-web:dev` |
-| `genomics` | `emobase-genomics:main` | `emobase-genomics:dev` |
-| `portal-web` | `emobase-portal-web:main` | `emobase-portal-web:main` |
-| `annotation` | `emobase-annotation:main` | `emobase-annotation:main` |
-
-Pinned release images (`ontologyservice`) and third-party images (`oba`) are not
-managed by channels and are left unchanged.
-
-`emobase doctor` warns on stack channel inconsistency first and only then on
-image drift; image findings are safe fixes for `doctor --fix`. `emobase up` and
-`emobase update` print a channel warning block before acting but continue.
-`emobase doctor --live` also compares running container images with the channel
-image list. Use `emobase doctor --strict` to fail on warnings.
+- Production runs `main` checkouts and `:main` images. Development runs species
+  checkouts on `dev`; infra and portal stay on `main`. `doctor`, `status`, the
+  dashboard and `up`/`update` show the active setup as
+  `Setup: production (main)` or `Setup: development (dev)`.
+- `emobase switch main` selects production; `emobase switch dev` selects
+  development. It switches every stack, checks out the matching branches and
+  aligns rolling EMOBase images in `.env`:
+  - development uses `:dev` for `species-web` and `genomics`
+  - `portal-web` and `annotation` have no dev build and stay on `:main`
+  - pinned release images (`ontologyservice`) and third-party images (`oba`) are
+    left unchanged
+- Apply the switch with `emobase update --no-git`, which pulls the new images,
+  runs migrations and restarts the stacks.
+- All stacks must agree on the setup. `emobase doctor` reports one
+  inconsistency warning if they don’t, and only checks image drift once they do.
+  Image drift findings are safe fixes for `emobase doctor --fix`. `emobase
+  doctor --live` also compares running container images; `emobase up` and
+  `emobase update` print warnings but continue. Use `emobase doctor --strict` to
+  fail on warnings.
 
 Supporting service targets are the overridable images in
 `emobase-deploy/compose.yml` plus the Tcas overlay. Other images, such as

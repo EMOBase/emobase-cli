@@ -83,11 +83,11 @@ func TestNeededDatabasesScopesKeycloakToPortal(t *testing.T) {
 }
 
 func TestDoctorSummaryMentionsLiveChecks(t *testing.T) {
-	static := renderDoctor(&checks.Report{}, nil, false, false, false)
+	static := renderDoctor(&checks.Report{}, nil, false, false, false, "")
 	if !strings.Contains(static, "configuration is consistent") {
 		t.Fatalf("static summary = %q", static)
 	}
-	live := renderDoctor(&checks.Report{}, nil, false, false, true)
+	live := renderDoctor(&checks.Report{}, nil, false, false, true, "")
 	if !strings.Contains(live, "configuration and live checks passed") {
 		t.Fatalf("live summary = %q", live)
 	}

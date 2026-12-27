@@ -53,6 +53,7 @@ func (a *App) upCmd() *cobra.Command {
 				return err
 			}
 			r := &scaffold.Runner{DryRun: dryRun, Stdout: cmd.OutOrStdout(), Stderr: cmd.ErrOrStderr()}
+			fmt.Fprint(cmd.OutOrStdout(), renderSetupHeader(ws))
 			fmt.Fprint(cmd.OutOrStdout(), renderChannelWarnings(channelWarnings(ws, stacks)))
 			for _, st := range stacks {
 				if st.MissingEnv {
@@ -156,6 +157,7 @@ func (a *App) updateCmd() *cobra.Command {
 			}
 			out := cmd.OutOrStdout()
 			r := &scaffold.Runner{DryRun: dryRun, Stdout: out, Stderr: cmd.ErrOrStderr()}
+			fmt.Fprint(out, renderSetupHeader(ws))
 			fmt.Fprint(out, renderChannelWarnings(channelWarnings(ws, stacks)))
 			for _, st := range stacks {
 				fmt.Fprintln(out, title("Update "+st.Name))

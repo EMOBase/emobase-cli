@@ -14,8 +14,8 @@ func (a *App) doctorCmd() *cobra.Command {
 		Short: "Check the cross-repository configuration and optionally fix it",
 		Long: `doctor compares every stack's .env with the authoritative emobase-infra
 values, checks uniqueness of ports, URLs and databases, and validates Keycloak
-realm/issuer references. It also warns when an EMOBase image does not match the
-stack's deployment channel (main or dev) or the checkout is on another branch.
+realm/issuer references. It reports the setup (production = main, development = dev) and warns when
+stacks disagree or an EMOBase image does not match the setup.
 
   --fix        apply safe fixes (fill missing values, normalise URLs)
   --fix --yes  also apply choose-class fixes (copy emobase-infra's value)
@@ -61,7 +61,7 @@ are never applied automatically.`,
 				return nil
 			}
 
-			fmt.Fprint(out, renderDoctor(rep, applied, fix, a.Yes, withLive))
+			fmt.Fprint(out, renderDoctor(rep, applied, fix, a.Yes, withLive, setupLabelForWorkspace(ws)))
 			if failed {
 				return ErrFindings
 			}

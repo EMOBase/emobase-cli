@@ -102,6 +102,7 @@ type jsonFinding struct {
 
 type jsonReport struct {
 	Workspace string          `json:"workspace"`
+	Setup     string          `json:"setup,omitempty"`
 	Errors    int             `json:"errors"`
 	Warnings  int             `json:"warnings"`
 	Notices   int             `json:"notices"`
@@ -111,7 +112,7 @@ type jsonReport struct {
 
 func (a *App) writeJSON(out io.Writer, ws *workspace.Workspace, rep *checks.Report, changes []checks.Change) error {
 	e, w, i := rep.Counts()
-	jr := jsonReport{Workspace: ws.Root, Errors: e, Warnings: w, Notices: i, Changes: changes}
+	jr := jsonReport{Workspace: ws.Root, Setup: setupLabelForWorkspace(ws), Errors: e, Warnings: w, Notices: i, Changes: changes}
 	if jr.Findings == nil {
 		jr.Findings = []jsonFinding{}
 	}

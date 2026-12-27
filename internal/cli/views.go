@@ -18,6 +18,7 @@ func renderDashboard(ws *workspace.Workspace, rep *checks.Report) string {
 	var b strings.Builder
 	fmt.Fprintln(&b, title("EMOBase workspace"))
 	fmt.Fprintln(&b, muted("  "+ws.Root))
+	fmt.Fprintln(&b, "  Setup: "+setupLabelForWorkspace(ws))
 	fmt.Fprintln(&b)
 	fmt.Fprint(&b, stackOverview(ws))
 	fmt.Fprintln(&b)
@@ -55,8 +56,12 @@ func nextDashboardStep(rep *checks.Report) string {
 	}
 }
 
-func renderDoctor(rep *checks.Report, applied []checks.Change, withFix, yes, live bool) string {
+func renderDoctor(rep *checks.Report, applied []checks.Change, withFix, yes, live bool, setup string) string {
 	var b strings.Builder
+	if setup != "" {
+		fmt.Fprintln(&b, "Setup: "+setup)
+		fmt.Fprintln(&b)
+	}
 	if withFix {
 		fmt.Fprintln(&b, title("Applied fixes"))
 		ui.Changes(&b, applied)
@@ -79,6 +84,9 @@ func renderStatus(sr statusReport) string {
 	var b strings.Builder
 	fmt.Fprintln(&b, title("Runtime status"))
 	fmt.Fprintln(&b, muted("  "+sr.Workspace))
+	if sr.Setup != "" {
+		fmt.Fprintln(&b, "  Setup: "+sr.Setup)
+	}
 	fmt.Fprintln(&b)
 	var rows [][]string
 	for _, s := range sr.Stacks {

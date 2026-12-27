@@ -14,6 +14,19 @@ import (
 	"github.com/EMOBase/emobase-cli/internal/workspace"
 )
 
+func TestDeploymentLabels(t *testing.T) {
+	cases := map[string]string{
+		channelMain: "production (main)",
+		channelDev:  "development (dev)",
+		"":          "mixed (stacks are on different branches)",
+	}
+	for channel, want := range cases {
+		if got := setupLabel(channel); got != want {
+			t.Errorf("setupLabel(%q) = %q, want %q", channel, got, want)
+		}
+	}
+}
+
 func TestImageTagAndRepository(t *testing.T) {
 	cases := []struct {
 		ref  string
@@ -195,7 +208,7 @@ func TestSwitchCommandAlignsBranchesAndImages(t *testing.T) {
 	if err != nil {
 		t.Fatalf("switch dev: %v, stderr = %s", err, errb)
 	}
-	if !strings.Contains(out, "Channel dev is active") {
+	if !strings.Contains(out, "Setup: development (dev) is active") {
 		t.Fatalf("output missing channel summary:\n%s", out)
 	}
 	if !strings.Contains(out, "Apply the switch with: emobase update --no-git") {
@@ -237,7 +250,7 @@ func TestSwitchCommandAlignsBranchesAndImages(t *testing.T) {
 	if err != nil {
 		t.Fatalf("switch main: %v, stderr = %s", err, errb)
 	}
-	if !strings.Contains(out, "Channel main is active") {
+	if !strings.Contains(out, "Setup: production (main) is active") {
 		t.Fatalf("output missing channel summary:\n%s", out)
 	}
 	if got := gitBranch(filepath.Join(root, "emobase-deploy-tcas")); got != "main" {
@@ -276,7 +289,7 @@ func TestSwitchDryRunDoesNotWrite(t *testing.T) {
 
 func TestSwitchRejectsUnknownChannel(t *testing.T) {
 	root, _ := imageFixture(t)
-	if _, _, err := runImageCLI(t, "--workspace", root, "switch", "prod"); err == nil || !strings.Contains(err.Error(), "unknown channel") {
+	if _, _, err := runImageCLI(t, "--workspace", root, "switch", "prod"); err == nil || !strings.Contains(err.Error(), "unknown setup") {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -287,7 +300,7 @@ func TestImageSetWarnsOnChannelMismatch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("err = %v, stderr = %s", err, errb)
 	}
-	if !strings.Contains(out, "does not match channel main") || !strings.Contains(out, "Warnings") {
+	if !strings.Contains(out, "does not match the production setup") || !strings.Contains(out, "Warnings") {
 		t.Fatalf("expected a channel warning:\n%s", out)
 	}
 }
@@ -316,7 +329,7 @@ func TestImageResetRefusesWhenStacksInconsistent(t *testing.T) {
 	root, _ := imageFixture(t)
 	checkoutBranch(t, filepath.Join(root, "emobase-deploy-tcas"), "dev")
 	_, _, err := runImageCLI(t, "--workspace", root, "image", "reset", "genomics")
-	if err == nil || !strings.Contains(err.Error(), "not on a consistent channel") {
+	if err == nil || !strings.Contains(err.Error(), "not on a consistent setup") {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -332,7 +345,7 @@ func TestImageListShowsChannelAndSync(t *testing.T) {
 		t.Fatal(err)
 	}
 	web := findImageRow(rows, "emobase-deploy-tcas", "EMOBASE_WEB_IMAGE")
-	if web == nil || web.Channel != channelMain || web.Sync != "drift" || web.Policy != string(imagePolicyChannel) {
+	if web == nil || web.Setup != "production" || web.Sync != "drift" || web.Policy != string(imagePolicyChannel) {
 		t.Fatalf("web row = %#v", web)
 	}
 	ontology := findImageRow(rows, "emobase-deploy-tcas", "ONTOLOGYSERVICE_IMAGE")
@@ -349,7 +362,7 @@ func TestImageListShowsChannelAndSync(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &rows); err != nil {
 		t.Fatal(err)
 	}
-	if web := findImageRow(rows, "emobase-deploy-tcas", "EMOBASE_WEB_IMAGE"); web == nil || web.Channel != "mixed" {
+	if web := findImageRow(rows, "emobase-deploy-tcas", "EMOBASE_WEB_IMAGE"); web == nil || web.Setup != "mixed" {
 		t.Fatalf("mixed web row = %#v", web)
 	}
 }
@@ -422,7 +435,7 @@ func TestChannelWarningsForSelectedStacks(t *testing.T) {
 		t.Fatal(err)
 	}
 	warnings = channelWarnings(ws, ws.All())
-	if len(warnings) != 1 || !strings.Contains(warnings[0], "consistent channel") {
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "consistent setup") {
 		t.Fatalf("inconsistent warnings = %#v", warnings)
 	}
 }

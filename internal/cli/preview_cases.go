@@ -138,6 +138,7 @@ func noticesReport() *checks.Report {
 func statusRunning() statusReport {
 	return statusReport{
 		Workspace: previewRoot,
+		Setup:     setupLabel(channelMain),
 		Docker:    true,
 		Network:   "emobase-infra",
 		NetworkOK: true,
@@ -225,18 +226,18 @@ func previewCases() []previewCase {
 
 		{Name: "doctor-clean", Group: "doctor", Description: "consistent configuration", Render: func() string {
 			ws := healthyWorkspace()
-			return renderDoctor(previewReport(ws), nil, false, false, false)
+			return renderDoctor(previewReport(ws), nil, false, false, false, setupLabelForWorkspace(ws))
 		}},
 		{Name: "doctor-findings", Group: "doctor", Description: "safe, warning and missing-key findings", Render: func() string {
 			ws := findingsWorkspace()
-			return renderDoctor(previewReport(ws), nil, false, false, false)
+			return renderDoctor(previewReport(ws), nil, false, false, false, setupLabelForWorkspace(ws))
 		}},
 		{Name: "doctor-conflicts", Group: "doctor", Description: "choose and destructive findings", Render: func() string {
 			ws := conflictWorkspace()
-			return renderDoctor(previewReport(ws), nil, false, false, false)
+			return renderDoctor(previewReport(ws), nil, false, false, false, setupLabelForWorkspace(ws))
 		}},
 		{Name: "doctor-notices", Group: "doctor", Description: "informational findings only", Render: func() string {
-			return renderDoctor(noticesReport(), nil, false, false, false)
+			return renderDoctor(noticesReport(), nil, false, false, false, setupLabel(channelMain))
 		}},
 		{Name: "doctor-fix-applied", Group: "doctor", Description: "applied fixes with masked secrets", Render: func() string {
 			ws := healthyWorkspace()
@@ -246,7 +247,7 @@ func previewCases() []previewCase {
 				{Scope: "species:emobase-deploy-tcas", Key: "DIRECTUS_SECRET", Old: "", New: "new-secret", Secret: true},
 				{Scope: "portal", Key: "MYSQL_ROOT_PASSWORD", Old: "wrong-secret", New: "root-secret", Secret: true},
 			}
-			return renderDoctor(previewReport(ws), applied, true, true, false)
+			return renderDoctor(previewReport(ws), applied, true, true, false, setupLabelForWorkspace(ws))
 		}},
 
 		{Name: "credential-list", Group: "credential", Description: "one temporary seed, so the state column is shown", Render: func() string {

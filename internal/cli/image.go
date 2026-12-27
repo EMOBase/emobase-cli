@@ -183,10 +183,10 @@ func (a *App) imageResetCmd() *cobra.Command {
 		Use:   "reset <target>",
 		Short: "Remove an image override and return to the Compose default",
 		Long: `reset returns the selected stack's image to its supported default. For
-channel-managed images (web, portal-web, genomics, annotation) that means the
-stack's channel tag (:main or :dev), written explicitly to .env. Other targets
-remove the override so Compose uses its own default. Species targets apply to
-every species stack unless --only names one.
+setup-managed images (web, portal-web, genomics, annotation) that means the
+image for the current production or development setup, written explicitly
+to .env. Other targets remove the override so Compose uses its own default.
+Species targets apply to every species stack unless --only names one.
 
 With --all, reset applies the same rule to every managed image in the workspace.
 Each affected .env is saved once, preserving comments and keeping one .env.bak
@@ -241,7 +241,7 @@ type imageRow struct {
 	Role     string `json:"role"`
 	Checkout string `json:"checkout"`
 	Dir      string `json:"dir,omitempty"`
-	Channel  string `json:"channel,omitempty"`
+	Setup    string `json:"setup,omitempty"`
 	Policy   string `json:"policy,omitempty"`
 	Sync     string `json:"sync,omitempty"`
 }
@@ -273,11 +273,8 @@ func (a *App) runImageList(cmd *cobra.Command, all bool) error {
 
 func imageRows(ws *workspace.Workspace, all bool) []imageRow {
 	rows := make([]imageRow, 0)
-	channel, ok := resolveChannel(ws)
-	channelLabel := channel
-	if !ok {
-		channelLabel = "mixed"
-	}
+	channel, _ := resolveChannel(ws)
+	setup := setupKind(channel)
 	for _, t := range managedImages {
 		stacks := imageStacks(ws, t)
 		if !all && t.Group != imageGroupApp {
@@ -285,7 +282,7 @@ func imageRows(ws *workspace.Workspace, all bool) []imageRow {
 		}
 		for _, st := range stacks {
 			row := imageRowFor(t, st)
-			row.Channel = channelLabel
+			row.Setup = setup
 			row.Policy = string(t.Policy)
 			row.Sync = imageSyncStatus(t, st, row, channel)
 			rows = append(rows, row)
@@ -405,7 +402,7 @@ func renderImages(rows []imageRow) string {
 	}
 	fmt.Fprintln(&b, title("Container images"))
 	fmt.Fprintln(&b, muted("  Effective image from each stack's .env, or the Compose default."))
-	fmt.Fprintln(&b, muted("  sync: ok = matches channel tag; drift = differs; pinned/exempt = not channel-managed; local = local build."))
+	fmt.Fprintln(&b, muted("  sync: ok = matches the setup image; drift = differs; pinned/exempt = not setup-managed; local = local build."))
 	fmt.Fprintln(&b, muted("  default (yes/no/-): yes = matches Compose fallback; no = .env override; - = no Compose fallback."))
 	fmt.Fprintln(&b)
 	var table [][]string
@@ -422,16 +419,16 @@ func renderImages(rows []imageRow) string {
 				def = "no"
 			}
 		}
-		channel, sync := r.Channel, r.Sync
-		if channel == "" {
-			channel = "-"
+		setup, sync := r.Setup, r.Sync
+		if setup == "" {
+			setup = "-"
 		}
 		if sync == "" {
 			sync = "-"
 		}
-		table = append(table, []string{r.Target, r.Checkout, r.Variable, image, channel, sync, def})
+		table = append(table, []string{r.Target, r.Checkout, r.Variable, image, setup, sync, def})
 	}
-	fmt.Fprint(&b, ui.Table([]string{"target", "checkout", "variable", "image", "channel", "sync", "default"}, table))
+	fmt.Fprint(&b, ui.Table([]string{"target", "checkout", "variable", "image", "setup", "sync", "default"}, table))
 	fmt.Fprintln(&b)
 	fmt.Fprintln(&b, muted("Pin an image: emobase image set <target> <image>"))
 	fmt.Fprintln(&b, muted("Include supporting service images: emobase image --all"))
@@ -522,12 +519,12 @@ func (a *App) applyImageSet(cmd *cobra.Command, ws *workspace.Workspace, t image
 			channel, ok := resolveChannel(ws)
 			if !ok {
 				warnings = append(warnings, fmt.Sprintf(
-					"%s: channel cannot be resolved because stacks are not on a consistent branch; run `emobase switch main` or `emobase switch dev`",
+					"%s: setup cannot be resolved because stacks are not consistent; run `emobase switch main` (production) or `emobase switch dev` (development)",
 					st.Name))
 			} else if expected := channelImage(t, channel); imageTag(ref) != imageTag(expected) {
 				warnings = append(warnings, fmt.Sprintf(
-					"%s: %s image %s does not match channel %s (expected %s); run `emobase doctor --fix` or `emobase image reset %s` to align",
-					st.Name, t.Name, ref, channel, expected, t.Name))
+					"%s: %s image %s does not match the %s setup (expected %s); run `emobase doctor --fix` or `emobase image reset %s` to align",
+					st.Name, t.Name, ref, setupKind(channel), expected, t.Name))
 			}
 		}
 	}
@@ -579,7 +576,7 @@ func (a *App) applyImageResetJobs(cmd *cobra.Command, ws *workspace.Workspace, l
 			def := composeImageDefault(st, job.Target)
 			if job.Target.Policy == imagePolicyChannel {
 				if !channelOK {
-					msg := fmt.Sprintf("stacks are not on a consistent channel; run `emobase switch main` or `emobase switch dev`")
+					msg := fmt.Sprintf("stacks are not on a consistent setup; run `emobase switch main` (production) or `emobase switch dev` (development)")
 					if !skipNoFallback {
 						return fmt.Errorf("cannot reset %s: %s", job.Target.Name, msg)
 					}

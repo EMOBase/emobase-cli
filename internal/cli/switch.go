@@ -13,20 +13,20 @@ func (a *App) switchCmd() *cobra.Command {
 	var noGit, dryRun bool
 	cmd := &cobra.Command{
 		Use:   "switch <main|dev>",
-		Short: "Switch every stack to a deployment channel and align EMOBase images",
-		Long: `switch checks out the channel branch for every stack and aligns rolling
-EMOBase images in each stack's .env to the channel image list. Repositories
-without a dev branch stay on main on the dev channel (infra, portal-deploy);
-images without a dev build (portal-web, annotation) also stay on :main.
+		Short: "Switch every stack between production (main) and development (dev) setups",
+		Long: `switch selects the production (main) or development (dev) setup for every stack.
+It checks out each repository's branch for that setup and aligns rolling EMOBase
+images in each stack's .env. Repositories without a dev branch (infra,
+portal-deploy) stay on main in development; images without a dev build
+(portal-web, annotation) also stay on :main.
 
 Pinned release images and third-party images are left alone. It does not pull
-images or restart stacks; run emobase update --no-git --pull or emobase up
---pull afterwards.`,
+images or restart stacks; apply the switch with emobase update --no-git.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			channel := strings.ToLower(strings.TrimSpace(args[0]))
 			if !validChannel(channel) {
-				return fmt.Errorf("unknown channel %q (use main or dev)", args[0])
+				return fmt.Errorf("unknown setup %q (use main for production or dev for development)", args[0])
 			}
 			ws, err := a.Workspace()
 			if err != nil {
@@ -142,7 +142,7 @@ images or restart stacks; run emobase update --no-git --pull or emobase up
 			fmt.Fprint(out, renderImageChangesWithHint(imageTarget{Name: ""}, changes,
 				"Apply the switch with: emobase update --no-git"))
 			if dryRun {
-				fmt.Fprintf(out, "Dry run: channel %s was not applied.\n", channel)
+				fmt.Fprintf(out, "Dry run: setup change to %s was not applied.\n", setupKind(channel))
 			} else {
 				if noGit {
 					notes = append(notes, "--no-git left checkout branches unchanged")
@@ -156,9 +156,11 @@ images or restart stacks; run emobase update --no-git --pull or emobase up
 							synced++
 						}
 					}
-					fmt.Fprintf(out, "Channel %s is active (%d image(s) synced, %d drifted).\n", resolved, synced, drifted)
+					fmt.Fprintf(out, "Setup: %s is active (%d image(s) synced, %d drifted).\n",
+						setupLabel(resolved), synced, drifted)
 				} else {
-					fmt.Fprintf(out, "Stacks are not on a consistent channel: %s\n", channelInconsistencyMessage(ws))
+					fmt.Fprintf(out, "Setup: %s\n", setupLabel(""))
+					fmt.Fprintln(out, "  "+channelInconsistencyMessage(ws))
 				}
 			}
 			if len(notes) > 0 {

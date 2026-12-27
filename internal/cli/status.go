@@ -24,6 +24,7 @@ type statusStack struct {
 
 type statusReport struct {
 	Workspace string          `json:"workspace"`
+	Setup     string          `json:"setup,omitempty"`
 	Docker    bool            `json:"docker"`
 	Stacks    []statusStack   `json:"stacks"`
 	Network   string          `json:"network,omitempty"`
@@ -68,7 +69,7 @@ func (a *App) statusCmd() *cobra.Command {
 }
 
 func (a *App) collectStatus(ctx context.Context, ws *workspace.Workspace) statusReport {
-	sr := statusReport{Workspace: ws.Root, Realms: map[string]bool{}}
+	sr := statusReport{Workspace: ws.Root, Setup: setupLabelForWorkspace(ws), Realms: map[string]bool{}}
 	if !live.DockerAvailable(ctx) {
 		for _, st := range ws.All() {
 			sr.Stacks = append(sr.Stacks, statusStack{Role: string(st.Role), Name: st.Name, Dir: st.Dir, Detail: "docker unavailable"})
