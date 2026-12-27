@@ -271,7 +271,11 @@ func (a *App) runImageList(cmd *cobra.Command, all bool) error {
 
 func imageRows(ws *workspace.Workspace, all bool) []imageRow {
 	rows := make([]imageRow, 0)
-	channels := stackChannels(ws)
+	channel, ok := resolveChannel(ws)
+	channelLabel := channel
+	if !ok {
+		channelLabel = "mixed"
+	}
 	for _, t := range managedImages {
 		stacks := imageStacks(ws, t)
 		if !all && t.Group != imageGroupApp {
@@ -279,9 +283,9 @@ func imageRows(ws *workspace.Workspace, all bool) []imageRow {
 		}
 		for _, st := range stacks {
 			row := imageRowFor(t, st)
-			row.Channel = channels[st]
+			row.Channel = channelLabel
 			row.Policy = string(t.Policy)
-			row.Sync = imageSyncStatus(t, st, row, row.Channel)
+			row.Sync = imageSyncStatus(t, st, row, channel)
 			rows = append(rows, row)
 		}
 	}
@@ -513,12 +517,15 @@ func (a *App) applyImageSet(cmd *cobra.Command, ws *workspace.Workspace, t image
 			Old: old, New: ref, Default: composeImageDefault(st, t),
 		})
 		if t.Policy == imagePolicyChannel {
-			channel := channelForStack(ws, st)
-			expected := channelImage(t, channel)
-			if imageTag(ref) != imageTag(expected) {
+			channel, ok := resolveChannel(ws)
+			if !ok {
 				warnings = append(warnings, fmt.Sprintf(
-					"%s: %s image %s does not match channel %s (expected %s); run `emobase switch %s` or `emobase image reset %s` to align",
-					st.Name, t.Name, ref, channel, expected, channel, t.Name))
+					"%s: channel cannot be resolved because stacks are not on a consistent branch; run `emobase switch main` or `emobase switch dev`",
+					st.Name))
+			} else if expected := channelImage(t, channel); imageTag(ref) != imageTag(expected) {
+				warnings = append(warnings, fmt.Sprintf(
+					"%s: %s image %s does not match channel %s (expected %s); run `emobase doctor --fix` or `emobase image reset %s` to align",
+					st.Name, t.Name, ref, channel, expected, t.Name))
 			}
 		}
 	}
@@ -561,6 +568,7 @@ func (a *App) applyImageResetJobs(cmd *cobra.Command, ws *workspace.Workspace, l
 	// would leave Compose with nothing to run.
 	var ops []imageResetOp
 	var warnings []string
+	resolved, channelOK := resolveChannel(ws)
 	for _, job := range jobs {
 		for _, st := range job.Stacks {
 			if st.MissingEnv {
@@ -568,8 +576,16 @@ func (a *App) applyImageResetJobs(cmd *cobra.Command, ws *workspace.Workspace, l
 			}
 			def := composeImageDefault(st, job.Target)
 			if job.Target.Policy == imagePolicyChannel {
-				channel := channelForStack(ws, st)
-				desired := channelImage(job.Target, channel)
+				if !channelOK {
+					msg := fmt.Sprintf("stacks are not on a consistent channel; run `emobase switch main` or `emobase switch dev`")
+					if !skipNoFallback {
+						return fmt.Errorf("cannot reset %s: %s", job.Target.Name, msg)
+					}
+					warnings = append(warnings, fmt.Sprintf(
+						"left %s unchanged in %s: %s", job.Target.Name, st.Name, msg))
+					continue
+				}
+				desired := channelImage(job.Target, resolved)
 				row := imageRowFor(job.Target, st)
 				if row.Image == desired {
 					continue

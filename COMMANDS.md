@@ -14,7 +14,7 @@ the first run, see [README.md](README.md).
 | `emobase credential reset <stack>` | Reset the seed password to the `COCO_PASSWORD` stored in that checkout (portal host only) |
 | `emobase domain [plan\|apply\|status]` | Review and update public URLs, the Keycloak issuer and realm origins |
 | `emobase image [list\|set\|reset]` | View or change the portal and species container images |
-| `emobase switch <main\|dev> [--only ...] [--no-git] [--dry-run]` | Switch selected stacks to a deployment channel and align channel-managed images |
+| `emobase switch <main\|dev> [--no-git] [--dry-run]` | Switch every stack to a deployment channel and align rolling images |
 | `emobase species list` | List discovered species checkouts |
 | `emobase species add [code]` | Same as `emobase create species` |
 | `emobase species setup <ref>` | Create DB, initialise Directus, start |
@@ -239,9 +239,10 @@ The full repository names (`emobase-genomics`, `emobase-portal-web`,
 
 By default `emobase image` lists the main app images plus any supporting service
 image that has an explicit override. `--all` also lists the supporting services
-that still use their defaults. The `channel` and `sync` columns show the stack's
-deployment channel and whether its image tag matches (`ok`, `drift`, `pinned`,
-`exempt` or `local`). The `default` column is `yes` when the effective image
+that still use their defaults. The `channel` and `sync` columns show the
+resolved workspace channel (or `mixed` while stacks disagree) and whether the
+image tag matches (`ok`, `drift`, `pinned`, `exempt` or `local`). The `default`
+column is `yes` when the effective image
 equals the `${VAR:-default}` fallback declared in the Compose file, and `no` when
 `.env` overrides it. It is `-` when Compose declares no fallback. An empty value
 in `.env` is treated the same as unset, matching Compose.
@@ -260,10 +261,11 @@ emobase image reset --all                          # every managed override
 ```
 
 `set` updates the key in place, or appends it when absent. Setting a channel
-image to a tag that differs from the stack's channel image is allowed but prints
-a warning. For channel-managed images (`genomics`, `portal-web`, `species-web`,
-`annotation`), `reset` writes the resolved channel image for the stack
-explicitly to `.env`. For pinned or exempt targets (`ontologyservice`, `oba`),
+image to a tag that differs from the workspace channel image is allowed but
+prints a warning. For channel-managed images (`genomics`, `portal-web`,
+`species-web`, `annotation`), `reset` writes the resolved channel image
+explicitly to `.env`; it refuses while stacks disagree on a channel. For pinned
+or exempt targets (`ontologyservice`, `oba`),
 `reset` removes the override so Compose uses its own default. `reset --all`
 applies the same rules across the workspace and saves each affected `.env` once.
 When a pinned target has no Compose fallback, a targeted reset refuses and
@@ -274,13 +276,25 @@ target or `--only`. Neither recreates containers: run `emobase up --only portal`
 
 ### Deployment channels
 
-A workspace has one channel, `main` or `dev`, stored in `.emobase/state.json`
-and defaulting to `main`. `emobase switch <channel>` checks out the branch where
-the repository has it, records the workspace channel and aligns rolling
-EMOBase images in `.env` to the channel image list. `--only <stack>` records an
-explicit per-stack channel override without changing the workspace channel.
-Repositories without the branch (for example `emobase-portal-deploy` has no
-`dev` branch) keep their current branch.
+The channel is inferred from the checkout branches; nothing is stored in
+`.emobase/state.json`. Each stack role has a built-in branch per channel:
+
+| Stack | `main` channel branch | `dev` channel branch |
+| --- | --- | --- |
+| infra (`emobase-infra`) | `main` | `main` |
+| portal (`emobase-portal-deploy`) | `main` | `main` |
+| species (`emobase-deploy`) | `main` | `dev` |
+
+The workspace channel is the one all stacks agree on. If stacks disagree (for
+example one species is on `main` and another on `dev`, or a checkout is on a
+feature branch), `doctor` reports a single `channel.stacks` warning and does not
+check images until the stacks agree. A portal-only workspace defaults to
+`main`.
+
+`emobase switch <channel>` checks out the table's branch for every stack and
+aligns rolling EMOBase images in `.env` to the channel image list. It refuses
+if the required branch is missing. `emobase doctor --fix` aligns drifted images
+to the resolved channel; switching branches is done by `emobase switch`.
 
 | Target | `main` channel | `dev` channel |
 | --- | --- | --- |
@@ -292,7 +306,8 @@ Repositories without the branch (for example `emobase-portal-deploy` has no
 Pinned release images (`ontologyservice`) and third-party images (`oba`) are not
 managed by channels and are left unchanged.
 
-`emobase doctor` warns on image/checkout channel drift; `emobase up` and
+`emobase doctor` warns on stack channel inconsistency first and only then on
+image drift; image findings are safe fixes for `doctor --fix`. `emobase up` and
 `emobase update` print a channel warning block before acting but continue.
 `emobase doctor --live` also compares running container images with the channel
 image list. Use `emobase doctor --strict` to fail on warnings.

@@ -8,7 +8,6 @@ import (
 
 	"github.com/EMOBase/emobase-cli/internal/checks"
 	"github.com/EMOBase/emobase-cli/internal/live"
-	"github.com/EMOBase/emobase-cli/internal/state"
 	"github.com/EMOBase/emobase-cli/internal/ui"
 	"github.com/EMOBase/emobase-cli/internal/workspace"
 )
@@ -20,6 +19,33 @@ const (
 
 func validChannel(channel string) bool {
 	return channel == channelMain || channel == channelDev
+}
+
+type branchRule struct {
+	Role workspace.Role
+	Main string
+	Dev  string
+}
+
+// channelBranches lists the checkout branch each stack role uses per channel.
+// Repositories without a dev branch stay on main on the dev channel.
+var channelBranches = []branchRule{
+	{Role: workspace.RoleInfra, Main: "main", Dev: "main"},
+	{Role: workspace.RolePortal, Main: "main", Dev: "main"},
+	{Role: workspace.RoleSpecies, Main: "main", Dev: "dev"},
+}
+
+func expectedBranch(st *workspace.Stack, channel string) string {
+	for _, r := range channelBranches {
+		if r.Role != st.Role {
+			continue
+		}
+		if channel == channelDev {
+			return r.Dev
+		}
+		return r.Main
+	}
+	return channelMain
 }
 
 func gitBranch(dir string) string {
@@ -60,42 +86,56 @@ func gitWorktreeDirty(dir string) (bool, error) {
 	return strings.TrimSpace(string(out)) != "", nil
 }
 
-func workspaceChannel(ledger *state.File) string {
-	if ledger != nil && validChannel(ledger.Channel) {
-		return ledger.Channel
+func branchLabel(branch string) string {
+	if branch == "" {
+		return "(detached HEAD)"
 	}
-	return channelMain
+	return branch
 }
 
-func stackChannels(ws *workspace.Workspace) map[*workspace.Stack]string {
-	ledger, err := state.Load(ws.Root)
-	if err != nil {
-		ledger = nil
-	}
-	fallback := workspaceChannel(ledger)
-	channels := make(map[*workspace.Stack]string)
+func channelConsistent(ws *workspace.Workspace, channel string) (bool, []string) {
+	var wrong []string
 	for _, st := range ws.All() {
-		channel := fallback
-		if ledger != nil {
-			if entry := ledger.Stacks[stackKey(st)]; entry != nil && validChannel(entry.Channel) {
-				channel = entry.Channel
-			}
+		if !gitIsRepo(st.Dir) {
+			continue
 		}
-		channels[st] = channel
+		want := expectedBranch(st, channel)
+		have := gitBranch(st.Dir)
+		if have != want {
+			wrong = append(wrong, fmt.Sprintf("%s is on %s (expected %s)", st.Name, branchLabel(have), want))
+		}
 	}
-	return channels
+	return len(wrong) == 0, wrong
 }
 
-func channelForStack(ws *workspace.Workspace, st *workspace.Stack) string {
-	if ws != nil {
-		if ledger, err := state.Load(ws.Root); err == nil {
-			if entry := ledger.Stacks[stackKey(st)]; entry != nil && validChannel(entry.Channel) {
-				return entry.Channel
-			}
-			return workspaceChannel(ledger)
-		}
+// resolveChannel returns the channel all stacks currently agree on. When both
+// channels match (for example a portal-only workspace without species), main
+// is used.
+func resolveChannel(ws *workspace.Workspace) (string, bool) {
+	mainOK, _ := channelConsistent(ws, channelMain)
+	devOK, _ := channelConsistent(ws, channelDev)
+	switch {
+	case mainOK:
+		return channelMain, true
+	case devOK:
+		return channelDev, true
+	default:
+		return "", false
 	}
-	return channelMain
+}
+
+func channelInconsistencyMessage(ws *workspace.Workspace) string {
+	var parts []string
+	for _, st := range ws.All() {
+		if !gitIsRepo(st.Dir) {
+			continue
+		}
+		parts = append(parts, fmt.Sprintf("%s on %s", st.Name, branchLabel(gitBranch(st.Dir))))
+	}
+	if len(parts) == 0 {
+		return "deployment stacks do not match a single channel"
+	}
+	return "stacks are not on a consistent channel: " + strings.Join(parts, ", ")
 }
 
 // imageTag returns the tag of an image reference, or "" when it has none or
@@ -148,6 +188,9 @@ func imageSyncStatus(t imageTarget, st *workspace.Stack, row imageRow, channel s
 	case imagePolicyExempt:
 		return "exempt"
 	}
+	if channel == "" {
+		return ""
+	}
 	if stackUsesComposeFile(st, "compose.local.yml") && imageTag(row.Image) == "local" {
 		return "local"
 	}
@@ -169,7 +212,10 @@ type channelDrift struct {
 }
 
 func channelDrifts(ws *workspace.Workspace) []channelDrift {
-	channels := stackChannels(ws)
+	channel, ok := resolveChannel(ws)
+	if !ok {
+		return nil
+	}
 	var drifts []channelDrift
 	for _, t := range managedImages {
 		if t.Policy != imagePolicyChannel {
@@ -183,7 +229,6 @@ func channelDrifts(ws *workspace.Workspace) []channelDrift {
 			if row.Image == "" && row.Default == "" {
 				continue
 			}
-			channel := channels[st]
 			drifts = append(drifts, channelDrift{
 				Stack: st, Channel: channel, Target: t.Name, Variable: t.Variable,
 				Expected: channelImage(t, channel), Actual: row.Image, Source: row.Source,
@@ -201,74 +246,88 @@ func channelActual(d channelDrift) string {
 	return d.Actual
 }
 
-// addChannelFindings appends warnings for channel image and checkout drift.
+// addChannelFindings reports stack channel inconsistency first; image drift is
+// only checked once every stack agrees on one channel.
 func addChannelFindings(ws *workspace.Workspace, rep *checks.Report) {
-	channels := stackChannels(ws)
+	if _, ok := resolveChannel(ws); !ok {
+		rep.Add(checks.Advisory("channel.stacks", "workspace", checks.Warn,
+			channelInconsistencyMessage(ws),
+			"run `emobase switch main` or `emobase switch dev`"))
+		return
+	}
 	for _, d := range channelDrifts(ws) {
 		if d.Status != "drift" {
 			continue
 		}
-		rep.Add(checks.Advisory("channel.image", checks.ScopeOf(d.Stack), checks.Warn,
-			fmt.Sprintf("%s image %s does not match channel %s (expected %s)", d.Target, channelActual(d), d.Channel, d.Expected),
-			fmt.Sprintf("run `emobase switch %s` or `emobase image reset %s`", d.Channel, d.Target)))
-	}
-	for _, st := range ws.All() {
-		if st.Role == workspace.RoleInfra {
-			continue
-		}
-		channel := channels[st]
-		branch := gitBranch(st.Dir)
-		if branch == "" || branch == channel {
-			continue
-		}
-		if !gitBranchExists(st.Dir, channel) {
-			continue
-		}
-		rep.Add(checks.Advisory("channel.branch", checks.ScopeOf(st), checks.Warn,
-			fmt.Sprintf("checkout is on branch %s but channel is %s", branch, channel),
-			fmt.Sprintf("run `emobase switch %s`", channel)))
+		scope := checks.ScopeOf(d.Stack)
+		stack, variable := d.Stack, d.Variable
+		expected, old, target := d.Expected, d.Actual, d.Target
+		rep.Add(checks.Action("channel.image", scope, checks.Warn, checks.FixSafe,
+			fmt.Sprintf("%s image %s does not match channel %s (expected %s)", target, channelActual(d), d.Channel, expected),
+			fmt.Sprintf("run `emobase doctor --fix` or `emobase image reset %s`", target),
+			func() ([]checks.Change, error) {
+				if stack.MissingEnv {
+					return nil, fmt.Errorf("%s has no .env", stack.Dir)
+				}
+				if !stack.Env.Set(variable, expected) {
+					return nil, nil
+				}
+				if err := stack.Env.Save(); err != nil {
+					return nil, fmt.Errorf("save %s: %w", stack.EnvPath, err)
+				}
+				return []checks.Change{{Scope: scope, Key: variable, Old: old, New: expected}}, nil
+			}))
 	}
 }
 
-// addLiveChannelChecks compares running container images with the stack channel.
+// addLiveChannelChecks compares running container images with the resolved
+// channel images. It does nothing while the stacks disagree on a channel.
 func addLiveChannelChecks(ctx context.Context, ws *workspace.Workspace, rep *checks.Report) {
 	if !live.DockerAvailable(ctx) {
 		return
 	}
-	repos := map[string]bool{}
+	channel, ok := resolveChannel(ws)
+	if !ok {
+		return
+	}
+	targets := map[string]imageTarget{}
 	for _, t := range managedImages {
 		if t.Policy == imagePolicyChannel {
-			repos[t.Repository] = true
+			targets[t.Repository] = t
 		}
 	}
-	channels := stackChannels(ws)
 	for _, st := range ws.All() {
 		if st.Role == workspace.RoleInfra || st.MissingEnv {
 			continue
 		}
-		channel := channels[st]
 		containers, err := live.ComposePS(ctx, st.Dir)
 		if err != nil {
 			continue
 		}
 		seen := map[string]bool{}
 		for _, c := range containers {
-			if c.Image == "" || !repos[imageRepository(c.Image)] {
+			target, ok := targets[imageRepository(c.Image)]
+			if c.Image == "" || !ok {
 				continue
 			}
-			if imageTag(c.Image) == channel || seen[c.Image] {
+			expected := channelImage(target, channel)
+			if imageTag(c.Image) == imageTag(expected) || seen[c.Image] {
 				continue
 			}
 			seen[c.Image] = true
 			rep.Add(checks.Advisory("channel.live", checks.ScopeOf(st), checks.Warn,
-				fmt.Sprintf("%s container %s runs %s but channel %s expects :%s", st.Name, c.Service, c.Image, channel, channel),
+				fmt.Sprintf("%s container %s runs %s but channel %s expects %s", st.Name, c.Service, c.Image, channel, expected),
 				fmt.Sprintf("run `emobase up --only %s` after switching the images", st.Name)))
 		}
 	}
 }
 
-// channelWarnings returns human-readable drift lines for the selected stacks.
+// channelWarnings returns human-readable consistency or image drift lines.
 func channelWarnings(ws *workspace.Workspace, stacks []*workspace.Stack) []string {
+	channel, ok := resolveChannel(ws)
+	if !ok {
+		return []string{channelInconsistencyMessage(ws) + "; run `emobase switch main` or `emobase switch dev`"}
+	}
 	selected := map[*workspace.Stack]bool{}
 	for _, st := range stacks {
 		selected[st] = true
@@ -279,19 +338,7 @@ func channelWarnings(ws *workspace.Workspace, stacks []*workspace.Stack) []strin
 			continue
 		}
 		warnings = append(warnings, fmt.Sprintf("%s: %s image %s does not match channel %s (expected %s)",
-			d.Stack.Name, d.Target, channelActual(d), d.Channel, d.Expected))
-	}
-	channels := stackChannels(ws)
-	for _, st := range stacks {
-		if !selected[st] || st.Role == workspace.RoleInfra {
-			continue
-		}
-		channel := channels[st]
-		branch := gitBranch(st.Dir)
-		if branch == "" || branch == channel || !gitBranchExists(st.Dir, channel) {
-			continue
-		}
-		warnings = append(warnings, fmt.Sprintf("%s: checkout is on branch %s but channel is %s", st.Name, branch, channel))
+			d.Stack.Name, d.Target, channelActual(d), channel, d.Expected))
 	}
 	return warnings
 }
@@ -307,27 +354,4 @@ func renderChannelWarnings(warnings []string) string {
 	}
 	fmt.Fprintln(&b)
 	return b.String()
-}
-
-// setStackChannels records a workspace-wide channel when workspaceChannel is
-// set, clearing per-stack overrides for the selected stacks. With an empty
-// workspaceChannel each stack keeps its explicit override.
-func setStackChannels(ws *workspace.Workspace, assignments map[*workspace.Stack]string, workspaceChannel string) error {
-	ledger, err := state.Load(ws.Root)
-	if err != nil {
-		return err
-	}
-	if workspaceChannel != "" {
-		ledger.Channel = workspaceChannel
-	}
-	for st, channel := range assignments {
-		entry := ledger.Entry(stackKey(st))
-		syncStackLedger(ws.Root, ws, st, entry)
-		if workspaceChannel != "" {
-			entry.Channel = ""
-		} else {
-			entry.Channel = channel
-		}
-	}
-	return ledger.Save(ws.Root)
 }

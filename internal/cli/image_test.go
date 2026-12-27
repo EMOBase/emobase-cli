@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -34,6 +35,36 @@ const (
 `
 )
 
+func initGitCheckout(t *testing.T, dir, branch string, extraBranches ...string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte(".env\n.env.bak\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	run("init", "-q", "-b", branch)
+	run("config", "user.email", "test@example.com")
+	run("config", "user.name", "Test")
+	run("add", "-A")
+	run("commit", "-qm", "init")
+	for _, extra := range extraBranches {
+		run("branch", extra)
+	}
+}
+
+func checkoutBranch(t *testing.T, dir, branch string) {
+	t.Helper()
+	cmd := exec.Command("git", "-C", dir, "checkout", "-q", branch)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git checkout %s: %v\n%s", branch, err, out)
+	}
+}
+
 func imageFixture(t *testing.T) (string, *workspace.Workspace) {
 	t.Helper()
 	root := t.TempDir()
@@ -45,6 +76,9 @@ func imageFixture(t *testing.T) (string, *workspace.Workspace) {
 		t.Fatal(err)
 	}
 	mkCLIStack(t, root, "emobase-deploy-dmel", imageSpeciesCompose, "MAIN_SPECIES=Dmel\n")
+	initGitCheckout(t, filepath.Join(root, "emobase-portal-deploy"), "main")
+	initGitCheckout(t, filepath.Join(root, "emobase-deploy-tcas"), "main", "dev")
+	initGitCheckout(t, filepath.Join(root, "emobase-deploy-dmel"), "main", "dev")
 	ws, err := workspace.Discover(root)
 	if err != nil {
 		t.Fatal(err)

@@ -10,20 +10,18 @@ import (
 )
 
 func (a *App) switchCmd() *cobra.Command {
-	var only string
 	var noGit, dryRun bool
 	cmd := &cobra.Command{
 		Use:   "switch <main|dev>",
-		Short: "Switch stacks to a deployment channel and align EMOBase images",
-		Long: `switch checks out the channel branch where the repository has it, records the
-channel in the workspace ledger, and aligns rolling EMOBase images in each
-stack's .env to the channel image list. Images whose repository has no dev build
-(for example portal-web and annotation) stay on :main on the dev channel.
+		Short: "Switch every stack to a deployment channel and align EMOBase images",
+		Long: `switch checks out the channel branch for every stack and aligns rolling
+EMOBase images in each stack's .env to the channel image list. Repositories
+without a dev branch stay on main on the dev channel (infra, portal-deploy);
+images without a dev build (portal-web, annotation) also stay on :main.
 
-Repositories without the requested branch (for example emobase-portal-deploy
-has no dev branch) keep their current branch. Pinned release images and
-third-party images are left alone. It does not pull images or restart stacks;
-run emobase update --no-git --pull or emobase up --pull afterwards.`,
+Pinned release images and third-party images are left alone. It does not pull
+images or restart stacks; run emobase update --no-git --pull or emobase up
+--pull afterwards.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			channel := strings.ToLower(strings.TrimSpace(args[0]))
@@ -34,26 +32,15 @@ run emobase update --no-git --pull or emobase up --pull afterwards.`,
 			if err != nil {
 				return err
 			}
-			workspaceWide := strings.TrimSpace(only) == ""
-			stacks, err := selectStacks(ws, only)
-			if err != nil {
-				return err
-			}
-			var selected []*workspace.Stack
-			for _, st := range stacks {
-				if st.Role != workspace.RoleInfra {
-					selected = append(selected, st)
-				}
-			}
+			selected := ws.All()
 			if len(selected) == 0 {
-				return fmt.Errorf("no portal or species stacks selected to switch")
+				return fmt.Errorf("no stacks found to switch")
 			}
-
 			out := cmd.OutOrStdout()
 			r := &scaffold.Runner{DryRun: dryRun, Stdout: out, Stderr: cmd.ErrOrStderr()}
 
 			for _, st := range selected {
-				if st.MissingEnv {
+				if st.Role != workspace.RoleInfra && st.MissingEnv {
 					return fmt.Errorf("%s has no .env; run emobase create or ./init.sh first", st.Dir)
 				}
 			}
@@ -110,31 +97,28 @@ run emobase update --no-git --pull or emobase up --pull afterwards.`,
 			if !noGit {
 				for _, st := range selected {
 					if !gitIsRepo(st.Dir) {
+						notes = append(notes, fmt.Sprintf("%s is not a git checkout; branch unchanged", st.Name))
 						continue
 					}
-					local := gitLocalBranchExists(st.Dir, channel)
-					remote := gitRemoteBranchExists(st.Dir, channel)
+					target := expectedBranch(st, channel)
+					local := gitLocalBranchExists(st.Dir, target)
+					remote := gitRemoteBranchExists(st.Dir, target)
 					if !local && !remote {
-						current := gitBranch(st.Dir)
-						if current == "" {
-							current = "detached HEAD"
-						}
-						notes = append(notes, fmt.Sprintf("%s has no %s branch; checkout stays on %s", st.Name, channel, current))
-						continue
+						return fmt.Errorf("%s has no %s branch; fetch it or create it before switching (or use --no-git)", st.Name, target)
 					}
-					if current := gitBranch(st.Dir); current != channel {
+					if current := gitBranch(st.Dir); current != target {
 						if local {
-							if err := r.Exec(st.Dir, "git", "checkout", channel); err != nil {
+							if err := r.Exec(st.Dir, "git", "checkout", target); err != nil {
 								return err
 							}
 						} else {
-							if err := r.Exec(st.Dir, "git", "checkout", "-b", channel, "--track", "origin/"+channel); err != nil {
+							if err := r.Exec(st.Dir, "git", "checkout", "-b", target, "--track", "origin/"+target); err != nil {
 								return err
 							}
 						}
 					}
 					if remote {
-						if err := r.Exec(st.Dir, "git", "merge", "--ff-only", "origin/"+channel); err != nil {
+						if err := r.Exec(st.Dir, "git", "merge", "--ff-only", "origin/"+target); err != nil {
 							return err
 						}
 					}
@@ -153,40 +137,28 @@ run emobase update --no-git --pull or emobase up --pull afterwards.`,
 						return fmt.Errorf("save %s: %w", st.EnvPath, err)
 					}
 				}
-				assignments := make(map[*workspace.Stack]string, len(selected))
-				for _, st := range selected {
-					assignments[st] = channel
-				}
-				wsChannel := ""
-				if workspaceWide {
-					wsChannel = channel
-				}
-				if err := setStackChannels(ws, assignments, wsChannel); err != nil {
-					return fmt.Errorf("save workspace state: %w", err)
-				}
 			}
 
 			fmt.Fprint(out, renderImageChanges(imageTarget{Name: ""}, changes))
 			if dryRun {
-				fmt.Fprintf(out, "Dry run: channel %s was not recorded.\n", channel)
+				fmt.Fprintf(out, "Dry run: channel %s was not applied.\n", channel)
 			} else {
-				synced, drifted := 0, 0
-				want := map[*workspace.Stack]bool{}
-				for _, st := range selected {
-					want[st] = true
+				if noGit {
+					notes = append(notes, "--no-git left checkout branches unchanged")
 				}
-				for _, d := range channelDrifts(ws) {
-					if !want[d.Stack] {
-						continue
+				if resolved, ok := resolveChannel(ws); ok {
+					synced, drifted := 0, 0
+					for _, d := range channelDrifts(ws) {
+						if d.Status == "drift" {
+							drifted++
+						} else {
+							synced++
+						}
 					}
-					if d.Status == "drift" {
-						drifted++
-					} else {
-						synced++
-					}
+					fmt.Fprintf(out, "Channel %s is active (%d image(s) synced, %d drifted).\n", resolved, synced, drifted)
+				} else {
+					fmt.Fprintf(out, "Stacks are not on a consistent channel: %s\n", channelInconsistencyMessage(ws))
 				}
-				fmt.Fprintf(out, "Channel %s is recorded for %s (%d image(s) synced, %d drifted).\n",
-					channel, stackNames(selected), synced, drifted)
 			}
 			if len(notes) > 0 {
 				fmt.Fprintln(out)
@@ -198,16 +170,7 @@ run emobase update --no-git --pull or emobase up --pull afterwards.`,
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&only, "only", "", "limit to one stack (infra, portal, species, or a species/checkout name)")
 	cmd.Flags().BoolVar(&noGit, "no-git", false, "do not checkout or pull git branches")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "print planned git and image changes without applying them")
 	return cmd
-}
-
-func stackNames(stacks []*workspace.Stack) string {
-	names := make([]string, len(stacks))
-	for i, st := range stacks {
-		names[i] = st.Name
-	}
-	return strings.Join(names, ", ")
 }
