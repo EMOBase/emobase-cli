@@ -288,7 +288,8 @@ portal` (or the affected checkout or `--only species`) to apply the change.
   - pinned release images (`ontologyservice`) and third-party images (`oba`) are
     left unchanged
 - Apply the switch with `emobase update --no-git`, which pulls the new images,
-  runs migrations and restarts the stacks.
+  runs migrations and restarts the stacks. Tracked edits must be committed or
+  stashed first; untracked files (backups, `.env.bak`) are left untouched.
 - All stacks must agree on the setup. `emobase doctor` reports one
   inconsistency warning if they don’t, and only checks image drift once they do.
   Image drift findings are safe fixes for `emobase doctor --fix`. `emobase

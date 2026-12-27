@@ -49,7 +49,7 @@ images or restart stacks; apply the switch with emobase update --no-git.`,
 					if !gitIsRepo(st.Dir) {
 						continue
 					}
-					dirty, err := gitWorktreeDirty(st.Dir)
+					dirty, err := gitTrackedDirty(st.Dir)
 					if err != nil {
 						return fmt.Errorf("git status %s: %w", st.Dir, err)
 					}
@@ -107,19 +107,19 @@ images or restart stacks; apply the switch with emobase update --no-git.`,
 						return fmt.Errorf("%s has no %s branch; fetch it or create it before switching (or use --no-git)", st.Name, target)
 					}
 					if current := gitBranch(st.Dir); current != target {
+						var err error
 						if local {
-							if err := r.Exec(st.Dir, "git", "checkout", target); err != nil {
-								return err
-							}
+							err = r.Exec(st.Dir, "git", "checkout", target)
 						} else {
-							if err := r.Exec(st.Dir, "git", "checkout", "-b", target, "--track", "origin/"+target); err != nil {
-								return err
-							}
+							err = r.Exec(st.Dir, "git", "checkout", "-b", target, "--track", "origin/"+target)
+						}
+						if err != nil {
+							return fmt.Errorf("checkout %s in %s failed: %w (untracked files conflicting with the target branch must be moved out of the checkout)", target, st.Name, err)
 						}
 					}
 					if remote {
 						if err := r.Exec(st.Dir, "git", "merge", "--ff-only", "origin/"+target); err != nil {
-							return err
+							return fmt.Errorf("update %s in %s failed: %w (untracked files conflicting with the target branch must be moved out of the checkout)", target, st.Name, err)
 						}
 					}
 				}

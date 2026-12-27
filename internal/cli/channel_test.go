@@ -262,6 +262,42 @@ func TestSwitchCommandAlignsBranchesAndImages(t *testing.T) {
 	}
 }
 
+func TestSwitchAllowsUntrackedBackups(t *testing.T) {
+	root, _ := imageFixture(t)
+	backup := filepath.Join(root, "emobase-portal-deploy", "database-backup.sql")
+	if err := os.WriteFile(backup, []byte("backup data\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, errb, err := runImageCLI(t, "--workspace", root, "switch", "dev"); err != nil {
+		t.Fatalf("switch dev: %v, stderr = %s", err, errb)
+	}
+	if _, err := os.Stat(backup); err != nil {
+		t.Fatalf("untracked backup was removed or moved: %v", err)
+	}
+	if got := gitBranch(filepath.Join(root, "emobase-deploy-tcas")); got != "dev" {
+		t.Fatalf("tcas branch = %q, want dev", got)
+	}
+}
+
+func TestSwitchRefusesTrackedChanges(t *testing.T) {
+	root, _ := imageFixture(t)
+	path := filepath.Join(root, "emobase-portal-deploy", "compose.yml")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, append(data, []byte("\n# local edit\n")...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = runImageCLI(t, "--workspace", root, "switch", "dev")
+	if err == nil || !strings.Contains(err.Error(), "uncommitted changes") {
+		t.Fatalf("err = %v, want tracked-changes refusal", err)
+	}
+	if got := gitBranch(filepath.Join(root, "emobase-deploy-tcas")); got != "main" {
+		t.Fatalf("tcas branch = %q, want main", got)
+	}
+}
+
 func TestSwitchDryRunDoesNotWrite(t *testing.T) {
 	root, _ := imageFixture(t)
 	before, err := os.ReadFile(filepath.Join(root, "emobase-portal-deploy", ".env"))

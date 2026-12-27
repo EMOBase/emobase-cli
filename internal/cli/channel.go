@@ -112,8 +112,10 @@ func gitHasRemotes(dir string) bool {
 	return err == nil && strings.TrimSpace(string(out)) != ""
 }
 
-func gitWorktreeDirty(dir string) (bool, error) {
-	out, err := exec.Command("git", "-C", dir, "status", "--porcelain").Output()
+// gitTrackedDirty reports tracked modifications only; untracked files such as
+// backups are left in place and never block a channel switch.
+func gitTrackedDirty(dir string) (bool, error) {
+	out, err := exec.Command("git", "-C", dir, "status", "--porcelain", "--untracked-files=no").Output()
 	if err != nil {
 		return false, err
 	}
