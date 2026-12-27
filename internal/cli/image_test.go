@@ -431,8 +431,8 @@ func TestImageResetAllRemovesEveryOverride(t *testing.T) {
 	if err != nil {
 		t.Fatalf("err = %v, stderr = %s", err, errb)
 	}
-	if !strings.Contains(out, "Restart the affected stacks to apply: emobase up\n") {
-		t.Fatalf("mixed portal/species reset should suggest emobase up:\n%s", out)
+	if !strings.Contains(out, "Restart the affected stacks to apply: emobase up --pull\n") {
+		t.Fatalf("mixed portal/species reset should suggest emobase up --pull:\n%s", out)
 	}
 
 	portal, err := os.ReadFile(filepath.Join(root, "emobase-portal-deploy", ".env"))

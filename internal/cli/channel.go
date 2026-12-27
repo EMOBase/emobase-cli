@@ -280,6 +280,49 @@ func addChannelFindings(ws *workspace.Workspace, rep *checks.Report) {
 	}
 }
 
+func liveExpectedTarget(st *workspace.Stack, service string) (imageTarget, bool) {
+	for _, t := range managedImages {
+		if t.Policy != imagePolicyChannel || !targetAppliesToStack(st, t) {
+			continue
+		}
+		for _, name := range t.Services {
+			if name == service {
+				return t, true
+			}
+		}
+	}
+	return imageTarget{}, false
+}
+
+// liveChannelFindings compares running containers with the resolved channel
+// images using their Compose service. A :local image is ignored when the stack
+// explicitly includes compose.local.yml.
+func liveChannelFindings(st *workspace.Stack, channel string, containers []live.Container) []checks.Finding {
+	var findings []checks.Finding
+	seen := map[string]bool{}
+	for _, c := range containers {
+		if c.Image == "" {
+			continue
+		}
+		target, ok := liveExpectedTarget(st, c.Service)
+		if !ok {
+			continue
+		}
+		if stackUsesComposeFile(st, "compose.local.yml") && imageTag(c.Image) == "local" {
+			continue
+		}
+		expected := channelImage(target, channel)
+		if c.Image == expected || seen[c.Image] {
+			continue
+		}
+		seen[c.Image] = true
+		findings = append(findings, checks.Advisory("channel.live", checks.ScopeOf(st), checks.Warn,
+			fmt.Sprintf("%s container %s runs %s but channel %s expects %s", st.Name, c.Service, c.Image, channel, expected),
+			fmt.Sprintf("run `emobase update --no-git --only %s` or `emobase up --pull --only %s`", st.Name, st.Name)))
+	}
+	return findings
+}
+
 // addLiveChannelChecks compares running container images with the resolved
 // channel images. It does nothing while the stacks disagree on a channel.
 func addLiveChannelChecks(ctx context.Context, ws *workspace.Workspace, rep *checks.Report) {
@@ -290,12 +333,6 @@ func addLiveChannelChecks(ctx context.Context, ws *workspace.Workspace, rep *che
 	if !ok {
 		return
 	}
-	targets := map[string]imageTarget{}
-	for _, t := range managedImages {
-		if t.Policy == imagePolicyChannel {
-			targets[t.Repository] = t
-		}
-	}
 	for _, st := range ws.All() {
 		if st.Role == workspace.RoleInfra || st.MissingEnv {
 			continue
@@ -304,20 +341,8 @@ func addLiveChannelChecks(ctx context.Context, ws *workspace.Workspace, rep *che
 		if err != nil {
 			continue
 		}
-		seen := map[string]bool{}
-		for _, c := range containers {
-			target, ok := targets[imageRepository(c.Image)]
-			if c.Image == "" || !ok {
-				continue
-			}
-			expected := channelImage(target, channel)
-			if imageTag(c.Image) == imageTag(expected) || seen[c.Image] {
-				continue
-			}
-			seen[c.Image] = true
-			rep.Add(checks.Advisory("channel.live", checks.ScopeOf(st), checks.Warn,
-				fmt.Sprintf("%s container %s runs %s but channel %s expects %s", st.Name, c.Service, c.Image, channel, expected),
-				fmt.Sprintf("run `emobase up --only %s` after switching the images", st.Name)))
+		for _, f := range liveChannelFindings(st, channel, containers) {
+			rep.Add(f)
 		}
 	}
 }

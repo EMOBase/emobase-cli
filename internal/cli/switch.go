@@ -139,7 +139,8 @@ images or restart stacks; run emobase update --no-git --pull or emobase up
 				}
 			}
 
-			fmt.Fprint(out, renderImageChanges(imageTarget{Name: ""}, changes))
+			fmt.Fprint(out, renderImageChangesWithHint(imageTarget{Name: ""}, changes,
+				"Apply the switch with: emobase update --no-git"))
 			if dryRun {
 				fmt.Fprintf(out, "Dry run: channel %s was not applied.\n", channel)
 			} else {

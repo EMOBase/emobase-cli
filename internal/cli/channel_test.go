@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/EMOBase/emobase-cli/internal/checks"
+	"github.com/EMOBase/emobase-cli/internal/live"
 	"github.com/EMOBase/emobase-cli/internal/state"
 	"github.com/EMOBase/emobase-cli/internal/workspace"
 )
@@ -197,6 +198,12 @@ func TestSwitchCommandAlignsBranchesAndImages(t *testing.T) {
 	if !strings.Contains(out, "Channel dev is active") {
 		t.Fatalf("output missing channel summary:\n%s", out)
 	}
+	if !strings.Contains(out, "Apply the switch with: emobase update --no-git") {
+		t.Fatalf("output missing update hint:\n%s", out)
+	}
+	if strings.Contains(out, "Restart the affected stacks") {
+		t.Fatalf("switch should not suggest the image-only restart hint:\n%s", out)
+	}
 	for _, name := range []string{"emobase-deploy-tcas", "emobase-deploy-dmel"} {
 		if got := gitBranch(filepath.Join(root, name)); got != "dev" {
 			t.Fatalf("%s branch = %q, want dev", name, got)
@@ -344,6 +351,58 @@ func TestImageListShowsChannelAndSync(t *testing.T) {
 	}
 	if web := findImageRow(rows, "emobase-deploy-tcas", "EMOBASE_WEB_IMAGE"); web == nil || web.Channel != "mixed" {
 		t.Fatalf("mixed web row = %#v", web)
+	}
+}
+
+func TestLiveChannelFindingsCatchLocalImages(t *testing.T) {
+	_, ws := imageFixture(t)
+	tcas := ws.FindSpecies("Tcas")
+	portal := ws.Portal
+
+	findings := liveChannelFindings(tcas, channelMain, []live.Container{
+		{Service: "fe", Image: "emobase-web:local"},
+		{Service: "annotation", Image: "ghcr.io/emobase/emobase-annotation:main"},
+	})
+	if len(findings) != 1 || !strings.Contains(findings[0].Message, "emobase-web:local") || !strings.Contains(findings[0].Message, "emobase-web:main") {
+		t.Fatalf("species findings = %+v", findings)
+	}
+	if !strings.Contains(findings[0].Hint, "emobase update --no-git --only") {
+		t.Fatalf("hint = %q", findings[0].Hint)
+	}
+
+	portalFindings := liveChannelFindings(portal, channelMain, []live.Container{
+		{Service: "fe", Image: "emobase-portal-web:local"},
+		{Service: "genomicsservice", Image: "emobase-genomics:local"},
+		{Service: "genomicsworker-1", Image: "emobase-genomics:local"},
+	})
+	if len(portalFindings) != 2 {
+		t.Fatalf("portal findings = %+v, want one per distinct image", portalFindings)
+	}
+}
+
+func TestLiveChannelFindingsDevMappingAndLocalOverlay(t *testing.T) {
+	_, ws := imageFixture(t)
+	tcas := ws.FindSpecies("Tcas")
+	findings := liveChannelFindings(tcas, channelDev, []live.Container{
+		{Service: "fe", Image: "ghcr.io/emobase/emobase-web:dev"},
+		{Service: "annotation", Image: "ghcr.io/emobase/emobase-annotation:main"},
+	})
+	if len(findings) != 0 {
+		t.Fatalf("dev synced findings = %+v", findings)
+	}
+	findings = liveChannelFindings(tcas, channelDev, []live.Container{
+		{Service: "annotation", Image: "ghcr.io/emobase/emobase-annotation:dev"},
+	})
+	if len(findings) != 1 {
+		t.Fatalf("annotation dev should be drift on dev: %+v", findings)
+	}
+
+	tcas.Env.Set("COMPOSE_FILE", "compose.yml:compose.local.yml")
+	findings = liveChannelFindings(tcas, channelMain, []live.Container{
+		{Service: "fe", Image: "emobase-web:local"},
+	})
+	if len(findings) != 0 {
+		t.Fatalf("local overlay should be ignored: %+v", findings)
 	}
 }
 

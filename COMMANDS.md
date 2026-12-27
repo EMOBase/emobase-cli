@@ -271,8 +271,8 @@ applies the same rules across the workspace and saves each affected `.env` once.
 When a pinned target has no Compose fallback, a targeted reset refuses and
 `reset --all` leaves it unchanged with a warning. All resets preserve comments
 and ordering and keep a `.env.bak` copy. `reset --all` cannot be combined with a
-target or `--only`. Neither recreates containers: run `emobase up --only portal`
-(or the affected checkout or `--only species`) to apply the change.
+target or `--only`. Neither recreates containers: run `emobase up --pull --only
+portal` (or the affected checkout or `--only species`) to apply the change.
 
 ### Deployment channels
 
@@ -293,8 +293,10 @@ check images until the stacks agree. A portal-only workspace defaults to
 
 `emobase switch <channel>` checks out the table's branch for every stack and
 aligns rolling EMOBase images in `.env` to the channel image list. It refuses
-if the required branch is missing. `emobase doctor --fix` aligns drifted images
-to the resolved channel; switching branches is done by `emobase switch`.
+if the required branch is missing. Apply the switch with
+`emobase update --no-git`, which pulls the new images, runs migrations and
+restarts the stacks. `emobase doctor --fix` aligns drifted images to the
+resolved channel; switching branches is done by `emobase switch`.
 
 | Target | `main` channel | `dev` channel |
 | --- | --- | --- |

@@ -43,6 +43,7 @@ type imageTarget struct {
 	Group       string
 	ComposeFile string
 	Aliases     []string
+	Services    []string
 	Policy      imagePolicy
 	Repository  string
 	// DevImage overrides the dev channel image. Empty means the dev channel
@@ -52,22 +53,23 @@ type imageTarget struct {
 
 var managedImages = []imageTarget{
 	{Name: "genomics", Variable: "EMOBASE_GENOMICS_IMAGE", Role: workspace.RolePortal, Group: imageGroupApp,
-		Aliases: []string{"emobase-genomics", "genomicsservice"},
-		Policy:  imagePolicyChannel, Repository: "ghcr.io/emobase/emobase-genomics",
+		Aliases:  []string{"emobase-genomics", "genomicsservice"},
+		Services: []string{"genomicsservice", "genomicsworker-1", "genomicsworker-2"},
+		Policy:   imagePolicyChannel, Repository: "ghcr.io/emobase/emobase-genomics",
 		DevImage: "ghcr.io/emobase/emobase-genomics:dev"},
 	{Name: "portal-web", Variable: "EMOBASE_PORTAL_WEB_IMAGE", Role: workspace.RolePortal, Group: imageGroupApp,
-		Aliases: []string{"portalweb", "emobase-portal-web", "portal"},
-		Policy:  imagePolicyChannel, Repository: "ghcr.io/emobase/emobase-portal-web"},
+		Aliases: []string{"portalweb", "emobase-portal-web", "portal"}, Services: []string{"fe"},
+		Policy: imagePolicyChannel, Repository: "ghcr.io/emobase/emobase-portal-web"},
 	{Name: "species-web", Variable: "EMOBASE_WEB_IMAGE", Role: workspace.RoleSpecies, Group: imageGroupApp,
-		Aliases: []string{"web", "emobase-web", "species"},
-		Policy:  imagePolicyChannel, Repository: "ghcr.io/emobase/emobase-web",
+		Aliases: []string{"web", "emobase-web", "species"}, Services: []string{"fe"},
+		Policy: imagePolicyChannel, Repository: "ghcr.io/emobase/emobase-web",
 		DevImage: "ghcr.io/emobase/emobase-web:dev"},
 
 	{Name: "ontologyservice", Variable: "ONTOLOGYSERVICE_IMAGE", Role: workspace.RoleSpecies, Group: imageGroupService,
 		Aliases: []string{"ontology", "ontology-service"}, Policy: imagePolicyPinned},
 	{Name: "annotation", Variable: "ANNOTATION_IMAGE", Role: workspace.RoleSpecies, Group: imageGroupService,
-		Aliases: []string{"emobase-annotation", "annotation-service"},
-		Policy:  imagePolicyChannel, Repository: "ghcr.io/emobase/emobase-annotation"},
+		Aliases: []string{"emobase-annotation", "annotation-service"}, Services: []string{"annotation"},
+		Policy: imagePolicyChannel, Repository: "ghcr.io/emobase/emobase-annotation"},
 	{Name: "oba", Variable: "OBA_IMAGE", Role: workspace.RoleSpecies, Group: imageGroupService,
 		ComposeFile: "compose.tcas.yml", Aliases: []string{"oba-image"}, Policy: imagePolicyExempt},
 }
@@ -669,6 +671,14 @@ func (a *App) printImageChanges(cmd *cobra.Command, t imageTarget, changes []ima
 }
 
 func renderImageChanges(t imageTarget, changes []imageChange, warnings ...string) string {
+	hint := ""
+	if len(changes) > 0 {
+		hint = "Restart the affected stacks to apply: " + imageRestartHint(changes)
+	}
+	return renderImageChangesWithHint(t, changes, hint, warnings...)
+}
+
+func renderImageChangesWithHint(t imageTarget, changes []imageChange, hint string, warnings ...string) string {
 	var b strings.Builder
 	switch {
 	case len(changes) == 0 && t.Name == "":
@@ -685,7 +695,9 @@ func renderImageChanges(t imageTarget, changes []imageChange, warnings ...string
 		}
 		fmt.Fprint(&b, ui.Table([]string{"target", "checkout", "variable", "old", "new"}, rows))
 		fmt.Fprintln(&b)
-		fmt.Fprintln(&b, muted("Restart the affected stacks to apply: "+imageRestartHint(changes)))
+	}
+	if hint != "" {
+		fmt.Fprintln(&b, muted(hint))
 	}
 	if len(warnings) > 0 {
 		fmt.Fprintln(&b)
@@ -731,12 +743,12 @@ func imageRestartHint(changes []imageChange) string {
 	}
 	switch {
 	case portal && species:
-		return "emobase up"
+		return "emobase up --pull"
 	case portal:
-		return "emobase up --only portal"
+		return "emobase up --pull --only portal"
 	case len(checkouts) == 1:
-		return "emobase up --only " + changes[0].Checkout
+		return "emobase up --pull --only " + changes[0].Checkout
 	default:
-		return "emobase up --only species"
+		return "emobase up --pull --only species"
 	}
 }
