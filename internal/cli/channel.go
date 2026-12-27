@@ -60,25 +60,26 @@ func gitWorktreeDirty(dir string) (bool, error) {
 	return strings.TrimSpace(string(out)) != "", nil
 }
 
-func defaultChannelForDir(dir string) string {
-	if gitBranch(dir) == channelDev {
-		return channelDev
+func workspaceChannel(ledger *state.File) string {
+	if ledger != nil && validChannel(ledger.Channel) {
+		return ledger.Channel
 	}
 	return channelMain
 }
 
 func stackChannels(ws *workspace.Workspace) map[*workspace.Stack]string {
 	ledger, err := state.Load(ws.Root)
+	if err != nil {
+		ledger = nil
+	}
+	fallback := workspaceChannel(ledger)
 	channels := make(map[*workspace.Stack]string)
 	for _, st := range ws.All() {
-		channel := ""
-		if err == nil {
+		channel := fallback
+		if ledger != nil {
 			if entry := ledger.Stacks[stackKey(st)]; entry != nil && validChannel(entry.Channel) {
 				channel = entry.Channel
 			}
-		}
-		if channel == "" {
-			channel = defaultChannelForDir(st.Dir)
 		}
 		channels[st] = channel
 	}
@@ -91,9 +92,10 @@ func channelForStack(ws *workspace.Workspace, st *workspace.Stack) string {
 			if entry := ledger.Stacks[stackKey(st)]; entry != nil && validChannel(entry.Channel) {
 				return entry.Channel
 			}
+			return workspaceChannel(ledger)
 		}
 	}
-	return defaultChannelForDir(st.Dir)
+	return channelMain
 }
 
 // imageTag returns the tag of an image reference, or "" when it has none or
@@ -123,7 +125,10 @@ func imageRepository(ref string) string {
 }
 
 func channelImage(t imageTarget, channel string) string {
-	return t.Repository + ":" + channel
+	if channel == channelDev && t.DevImage != "" {
+		return t.DevImage
+	}
+	return t.Repository + ":" + channelMain
 }
 
 func targetAppliesToStack(st *workspace.Stack, t imageTarget) bool {
@@ -146,7 +151,7 @@ func imageSyncStatus(t imageTarget, st *workspace.Stack, row imageRow, channel s
 	if stackUsesComposeFile(st, "compose.local.yml") && imageTag(row.Image) == "local" {
 		return "local"
 	}
-	if imageTag(row.Image) == channel {
+	if row.Image == channelImage(t, channel) {
 		return "ok"
 	}
 	return "drift"
@@ -304,15 +309,25 @@ func renderChannelWarnings(warnings []string) string {
 	return b.String()
 }
 
-func setStackChannels(ws *workspace.Workspace, assignments map[*workspace.Stack]string) error {
+// setStackChannels records a workspace-wide channel when workspaceChannel is
+// set, clearing per-stack overrides for the selected stacks. With an empty
+// workspaceChannel each stack keeps its explicit override.
+func setStackChannels(ws *workspace.Workspace, assignments map[*workspace.Stack]string, workspaceChannel string) error {
 	ledger, err := state.Load(ws.Root)
 	if err != nil {
 		return err
 	}
+	if workspaceChannel != "" {
+		ledger.Channel = workspaceChannel
+	}
 	for st, channel := range assignments {
 		entry := ledger.Entry(stackKey(st))
 		syncStackLedger(ws.Root, ws, st, entry)
-		entry.Channel = channel
+		if workspaceChannel != "" {
+			entry.Channel = ""
+		} else {
+			entry.Channel = channel
+		}
 	}
 	return ledger.Save(ws.Root)
 }

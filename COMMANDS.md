@@ -260,9 +260,9 @@ emobase image reset --all                          # every managed override
 ```
 
 `set` updates the key in place, or appends it when absent. Setting a channel
-image to a tag that differs from the stack channel is allowed but prints a
-warning. For channel-managed images (`genomics`, `portal-web`, `species-web`,
-`annotation`), `reset` writes the stack's channel image (`:main` or `:dev`)
+image to a tag that differs from the stack's channel image is allowed but prints
+a warning. For channel-managed images (`genomics`, `portal-web`, `species-web`,
+`annotation`), `reset` writes the resolved channel image for the stack
 explicitly to `.env`. For pinned or exempt targets (`ontologyservice`, `oba`),
 `reset` removes the override so Compose uses its own default. `reset --all`
 applies the same rules across the workspace and saves each affected `.env` once.
@@ -274,18 +274,28 @@ target or `--only`. Neither recreates containers: run `emobase up --only portal`
 
 ### Deployment channels
 
-Each portal/species stack has a channel, `main` or `dev`, stored in
-`.emobase/state.json` and defaulting to the checkout branch when it is `main` or
-`dev` (otherwise `main`). `emobase switch <channel>` checks out the branch where
-the repository has it, records the channel and aligns every channel-managed
-image in `.env` to `:<channel>`. Repositories without the branch (for example
-`emobase-portal-deploy` has no `dev` branch) keep their current branch. Pinned
-and third-party images are unchanged.
+A workspace has one channel, `main` or `dev`, stored in `.emobase/state.json`
+and defaulting to `main`. `emobase switch <channel>` checks out the branch where
+the repository has it, records the workspace channel and aligns rolling
+EMOBase images in `.env` to the channel image list. `--only <stack>` records an
+explicit per-stack channel override without changing the workspace channel.
+Repositories without the branch (for example `emobase-portal-deploy` has no
+`dev` branch) keep their current branch.
+
+| Target | `main` channel | `dev` channel |
+| --- | --- | --- |
+| `species-web` | `emobase-web:main` | `emobase-web:dev` |
+| `genomics` | `emobase-genomics:main` | `emobase-genomics:dev` |
+| `portal-web` | `emobase-portal-web:main` | `emobase-portal-web:main` |
+| `annotation` | `emobase-annotation:main` | `emobase-annotation:main` |
+
+Pinned release images (`ontologyservice`) and third-party images (`oba`) are not
+managed by channels and are left unchanged.
 
 `emobase doctor` warns on image/checkout channel drift; `emobase up` and
 `emobase update` print a channel warning block before acting but continue.
-`emobase doctor --live` also compares running container images with the channel.
-Use `emobase doctor --strict` to fail on warnings.
+`emobase doctor --live` also compares running container images with the channel
+image list. Use `emobase doctor --strict` to fail on warnings.
 
 Supporting service targets are the overridable images in
 `emobase-deploy/compose.yml` plus the Tcas overlay. Other images, such as

@@ -48,6 +48,7 @@ type Stack struct {
 // File is the workspace ownership ledger.
 type File struct {
 	Version int               `json:"version"`
+	Channel string            `json:"channel,omitempty"`
 	Stacks  map[string]*Stack `json:"stacks"`
 }
 

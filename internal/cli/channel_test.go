@@ -52,13 +52,61 @@ func TestChannelDefaultsAndStateOverride(t *testing.T) {
 	if got := channelForStack(ws, ws.Portal); got != channelMain {
 		t.Fatalf("default channel = %q, want main", got)
 	}
-	setChannelState(t, root, "portal", channelDev)
-	ws, err := workspace.Discover(root)
+	f, err := state.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Channel = channelDev
+	if err := f.Save(root); err != nil {
+		t.Fatal(err)
+	}
+	ws, err = workspace.Discover(root)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := channelForStack(ws, ws.Portal); got != channelDev {
-		t.Fatalf("state channel = %q, want dev", got)
+		t.Fatalf("workspace channel = %q, want dev", got)
+	}
+	if got := channelForStack(ws, ws.Species[0]); got != channelDev {
+		t.Fatalf("species workspace channel = %q, want dev", got)
+	}
+	setChannelState(t, root, "portal", channelMain)
+	ws, err = workspace.Discover(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := channelForStack(ws, ws.Portal); got != channelMain {
+		t.Fatalf("per-stack channel = %q, want main", got)
+	}
+	if got := channelForStack(ws, ws.Species[0]); got != channelDev {
+		t.Fatalf("other stack should keep workspace channel, got %q", got)
+	}
+}
+
+func TestDevChannelImageMapping(t *testing.T) {
+	cases := map[string]string{
+		"genomics":    "ghcr.io/emobase/emobase-genomics:dev",
+		"species-web": "ghcr.io/emobase/emobase-web:dev",
+		"portal-web":  "ghcr.io/emobase/emobase-portal-web:main",
+		"annotation":  "ghcr.io/emobase/emobase-annotation:main",
+	}
+	for name, want := range cases {
+		target, ok := findImageTarget(name)
+		if !ok {
+			t.Fatalf("target %s not found", name)
+		}
+		if got := channelImage(target, channelDev); got != want {
+			t.Errorf("channelImage(%s, dev) = %q, want %q", name, got, want)
+		}
+	}
+	annotation, _ := findImageTarget("annotation")
+	drift := channelDrift{
+		Target: "annotation", Channel: channelDev,
+		Actual:   "ghcr.io/emobase/emobase-annotation:main",
+		Expected: channelImage(annotation, channelDev),
+	}
+	if drift.Actual != drift.Expected {
+		t.Fatalf("annotation main image should match dev channel mapping: %+v", drift)
 	}
 }
 
@@ -101,13 +149,11 @@ func TestSwitchCommandAlignsImagesAndState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{
-		"EMOBASE_GENOMICS_IMAGE=ghcr.io/emobase/emobase-genomics:dev\n",
-		"EMOBASE_PORTAL_WEB_IMAGE=ghcr.io/emobase/emobase-portal-web:dev\n",
-	} {
-		if !strings.Contains(string(portal), want) {
-			t.Fatalf("portal .env missing %q:\n%s", want, portal)
-		}
+	if !strings.Contains(string(portal), "EMOBASE_GENOMICS_IMAGE=ghcr.io/emobase/emobase-genomics:dev\n") {
+		t.Fatalf("portal genomics image was not updated:\n%s", portal)
+	}
+	if strings.Contains(string(portal), "emobase-portal-web:dev") || !strings.Contains(string(portal), "EMOBASE_PORTAL_WEB_IMAGE=\n") {
+		t.Fatalf("portal-web has no dev build and should stay on main:\n%s", portal)
 	}
 	tcas, err := os.ReadFile(filepath.Join(root, "emobase-deploy-tcas", ".env"))
 	if err != nil {
@@ -120,9 +166,12 @@ func TestSwitchCommandAlignsImagesAndState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if ledger.Channel != channelDev {
+		t.Fatalf("workspace channel = %q, want dev", ledger.Channel)
+	}
 	for _, key := range []string{"portal", "species:emobase-deploy-tcas", "species:emobase-deploy-dmel"} {
-		if entry := ledger.Stacks[key]; entry == nil || entry.Channel != channelDev {
-			t.Fatalf("%s state = %#v", key, entry)
+		if entry := ledger.Stacks[key]; entry == nil || entry.Channel != "" {
+			t.Fatalf("%s should use the workspace channel, state = %#v", key, entry)
 		}
 	}
 
@@ -136,6 +185,38 @@ func TestSwitchCommandAlignsImagesAndState(t *testing.T) {
 	}
 	if !strings.Contains(out, "Channel main is recorded") {
 		t.Fatalf("output missing channel summary:\n%s", out)
+	}
+}
+
+func TestSwitchOnlySetsPerStackChannel(t *testing.T) {
+	root, _ := imageFixture(t)
+	before, err := os.ReadFile(filepath.Join(root, "emobase-portal-deploy", ".env"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, errb, err := runImageCLI(t, "--workspace", root, "switch", "dev", "--no-git", "--only", "Tcas")
+	if err != nil {
+		t.Fatalf("switch --only dev: %v, stderr = %s", err, errb)
+	}
+	after, err := os.ReadFile(filepath.Join(root, "emobase-portal-deploy", ".env"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(before) != string(after) {
+		t.Fatalf("portal .env changed by --only Tcas:\n%s", after)
+	}
+	ledger, err := state.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if validChannel(ledger.Channel) {
+		t.Fatalf("workspace channel should stay unset, got %q", ledger.Channel)
+	}
+	if entry := ledger.Stacks["species:emobase-deploy-tcas"]; entry == nil || entry.Channel != channelDev {
+		t.Fatalf("tcas state = %#v", entry)
+	}
+	if entry := ledger.Stacks["portal"]; entry != nil && entry.Channel != "" {
+		t.Fatalf("portal should not be overridden: %#v", entry)
 	}
 }
 
@@ -218,6 +299,29 @@ func TestImageListShowsChannelAndSync(t *testing.T) {
 	ontology := findImageRow(rows, "emobase-deploy-tcas", "ONTOLOGYSERVICE_IMAGE")
 	if ontology == nil || ontology.Sync != "pinned" {
 		t.Fatalf("ontology row = %#v", ontology)
+	}
+}
+
+func TestDevChannelDoesNotWarnForMainOnlyImages(t *testing.T) {
+	root, ws := imageFixture(t)
+	f, err := state.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Channel = channelDev
+	if err := f.Save(root); err != nil {
+		t.Fatal(err)
+	}
+	ws, err = workspace.Discover(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep := &checks.Report{}
+	addChannelFindings(ws, rep)
+	for _, f := range rep.Findings {
+		if strings.Contains(f.Message, "annotation") {
+			t.Fatalf("annotation main image should not warn on dev channel: %+v", f)
+		}
 	}
 }
 

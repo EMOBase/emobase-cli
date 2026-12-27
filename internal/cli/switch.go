@@ -16,8 +16,9 @@ func (a *App) switchCmd() *cobra.Command {
 		Use:   "switch <main|dev>",
 		Short: "Switch stacks to a deployment channel and align EMOBase images",
 		Long: `switch checks out the channel branch where the repository has it, records the
-channel in the workspace ledger, and sets every channel-managed EMOBase image in
-the stack's .env to that branch tag (:main or :dev).
+channel in the workspace ledger, and aligns rolling EMOBase images in each
+stack's .env to the channel image list. Images whose repository has no dev build
+(for example portal-web and annotation) stay on :main on the dev channel.
 
 Repositories without the requested branch (for example emobase-portal-deploy
 has no dev branch) keep their current branch. Pinned release images and
@@ -33,6 +34,7 @@ run emobase update --no-git --pull or emobase up --pull afterwards.`,
 			if err != nil {
 				return err
 			}
+			workspaceWide := strings.TrimSpace(only) == ""
 			stacks, err := selectStacks(ws, only)
 			if err != nil {
 				return err
@@ -155,7 +157,11 @@ run emobase update --no-git --pull or emobase up --pull afterwards.`,
 				for _, st := range selected {
 					assignments[st] = channel
 				}
-				if err := setStackChannels(ws, assignments); err != nil {
+				wsChannel := ""
+				if workspaceWide {
+					wsChannel = channel
+				}
+				if err := setStackChannels(ws, assignments, wsChannel); err != nil {
 					return fmt.Errorf("save workspace state: %w", err)
 				}
 			}

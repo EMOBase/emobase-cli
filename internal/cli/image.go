@@ -45,18 +45,23 @@ type imageTarget struct {
 	Aliases     []string
 	Policy      imagePolicy
 	Repository  string
+	// DevImage overrides the dev channel image. Empty means the dev channel
+	// uses the main image because the repository has no dev build.
+	DevImage string
 }
 
 var managedImages = []imageTarget{
 	{Name: "genomics", Variable: "EMOBASE_GENOMICS_IMAGE", Role: workspace.RolePortal, Group: imageGroupApp,
 		Aliases: []string{"emobase-genomics", "genomicsservice"},
-		Policy:  imagePolicyChannel, Repository: "ghcr.io/emobase/emobase-genomics"},
+		Policy:  imagePolicyChannel, Repository: "ghcr.io/emobase/emobase-genomics",
+		DevImage: "ghcr.io/emobase/emobase-genomics:dev"},
 	{Name: "portal-web", Variable: "EMOBASE_PORTAL_WEB_IMAGE", Role: workspace.RolePortal, Group: imageGroupApp,
 		Aliases: []string{"portalweb", "emobase-portal-web", "portal"},
 		Policy:  imagePolicyChannel, Repository: "ghcr.io/emobase/emobase-portal-web"},
 	{Name: "species-web", Variable: "EMOBASE_WEB_IMAGE", Role: workspace.RoleSpecies, Group: imageGroupApp,
 		Aliases: []string{"web", "emobase-web", "species"},
-		Policy:  imagePolicyChannel, Repository: "ghcr.io/emobase/emobase-web"},
+		Policy:  imagePolicyChannel, Repository: "ghcr.io/emobase/emobase-web",
+		DevImage: "ghcr.io/emobase/emobase-web:dev"},
 
 	{Name: "ontologyservice", Variable: "ONTOLOGYSERVICE_IMAGE", Role: workspace.RoleSpecies, Group: imageGroupService,
 		Aliases: []string{"ontology", "ontology-service"}, Policy: imagePolicyPinned},
@@ -509,10 +514,11 @@ func (a *App) applyImageSet(cmd *cobra.Command, ws *workspace.Workspace, t image
 		})
 		if t.Policy == imagePolicyChannel {
 			channel := channelForStack(ws, st)
-			if imageTag(ref) != channel {
+			expected := channelImage(t, channel)
+			if imageTag(ref) != imageTag(expected) {
 				warnings = append(warnings, fmt.Sprintf(
 					"%s: %s image %s does not match channel %s (expected %s); run `emobase switch %s` or `emobase image reset %s` to align",
-					st.Name, t.Name, ref, channel, channelImage(t, channel), channel, t.Name))
+					st.Name, t.Name, ref, channel, expected, channel, t.Name))
 			}
 		}
 	}
