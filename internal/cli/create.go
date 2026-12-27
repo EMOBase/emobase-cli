@@ -16,7 +16,7 @@ const (
 	repoInfra    = "https://github.com/EMOBase/emobase-infra.git"
 	repoPortal   = "https://github.com/EMOBase/emobase-portal-deploy.git"
 	repoSpecies  = "https://github.com/EMOBase/emobase-deploy.git"
-	branchDeploy = "dev"
+	branchDeploy = "main"
 )
 
 func (a *App) createCmd() *cobra.Command {
@@ -325,7 +325,7 @@ func (a *App) newSpeciesAddCmd(use string) *cobra.Command {
 	f.StringVar(&o.portalDir, "portal-dir", "", "portal checkout (default: <workspace>/portal when present)")
 	f.BoolVar(&o.local, "local", false, "local trial: use localhost URLs")
 	f.BoolVar(&o.force, "force", false, "overwrite an existing .env")
-	f.BoolVar(&o.clone, "clone", false, "clone emobase-deploy (branch dev) when the directory is missing (asked when interactive)")
+	f.BoolVar(&o.clone, "clone", false, "clone emobase-deploy (branch main) when the directory is missing (asked when interactive)")
 	f.BoolVar(&o.apply, "apply", false, "after scaffolding, create the database, register the origin, initialise Directus and start the stack (asked when interactive; default no)")
 	f.BoolVar(&o.dryRun, "dry-run", false, "print commands without running them")
 	return cmd

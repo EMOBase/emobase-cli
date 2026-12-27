@@ -37,6 +37,7 @@ type Stack struct {
 	Name               string         `json:"name"`
 	Dir                string         `json:"dir"`
 	ComposeProject     string         `json:"compose_project,omitempty"`
+	Channel            string         `json:"channel,omitempty"`
 	Status             string         `json:"status"` // scaffolded, active, pending_cleanup
 	Database           *Database      `json:"database,omitempty"`
 	Realm              *Realm         `json:"realm,omitempty"`

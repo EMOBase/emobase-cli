@@ -8,12 +8,13 @@ the first run, see [README.md](README.md).
 | Command | What it does |
 | --- | --- |
 | `emobase` | Workspace dashboard: stacks, shared URLs, findings |
-| `emobase doctor [--fix] [--yes] [--live] [--json]` | Static (and optionally runtime) cross-repo checks; `--fix` applies safe repairs |
+| `emobase doctor [--fix] [--yes] [--live] [--strict] [--json]` | Static (and optionally runtime) cross-repo checks, including image channel drift; `--fix` applies safe repairs; `--strict` fails on warnings |
 | `emobase status` | Live containers, Docker network, MySQL databases, realms and HTTP status |
 | `emobase credential show [stack\|keycloak]` | Seed users per realm plus the Keycloak admin (`keycloak`); passwords only when a stack is named |
 | `emobase credential reset <stack>` | Reset the seed password to the `COCO_PASSWORD` stored in that checkout (portal host only) |
 | `emobase domain [plan\|apply\|status]` | Review and update public URLs, the Keycloak issuer and realm origins |
 | `emobase image [list\|set\|reset]` | View or change the portal and species container images |
+| `emobase switch <main\|dev> [--only ...] [--no-git] [--dry-run]` | Switch selected stacks to a deployment channel and align channel-managed images |
 | `emobase species list` | List discovered species checkouts |
 | `emobase species add [code]` | Same as `emobase create species` |
 | `emobase species setup <ref>` | Create DB, initialise Directus, start |
@@ -32,7 +33,7 @@ the first run, see [README.md](README.md).
 `create` passes its flags to each repository's `init.sh`; see the
 [infra](https://github.com/EMOBase/emobase-infra/blob/main/INIT.md),
 [portal](https://github.com/EMOBase/emobase-portal-deploy/blob/main/INIT.md) and
-[species](https://github.com/EMOBase/emobase-deploy/blob/dev/INIT.md) init
+[species](https://github.com/EMOBase/emobase-deploy/blob/main/INIT.md) init
 references for the prompts and flags it forwards.
 
 Without `--only`, a command acts on every stack. `--only` accepts a role
@@ -40,9 +41,9 @@ Without `--only`, a command acts on every stack. `--only` accepts a role
 Compose project name, or `species:<checkout>`. For example,
 `emobase up --only Tcas`.
 
-Use `--dry-run` on `create`, `sync`, `up`, `down`, `update` and `bootstrap` to
-print every command instead of running it. `--no-color`, `NO_COLOR` and `--json`
-are global.
+Use `--dry-run` on `create`, `sync`, `up`, `down`, `update`, `switch` and
+`bootstrap` to print every command instead of running it. `--no-color`,
+`NO_COLOR` and `--json` are global.
 
 Commands that create or remove resources track them in the workspace ownership
 ledger; see [Ownership ledger](README.md#ownership-ledger).
@@ -238,10 +239,12 @@ The full repository names (`emobase-genomics`, `emobase-portal-web`,
 
 By default `emobase image` lists the main app images plus any supporting service
 image that has an explicit override. `--all` also lists the supporting services
-that still use their defaults. The `default` column is `yes` when the effective
-image equals the `${VAR:-default}` fallback declared in the Compose file, and
-`no` when `.env` overrides it. It is `-` when Compose declares no fallback. An
-empty value in `.env` is treated the same as unset, matching Compose.
+that still use their defaults. The `channel` and `sync` columns show the stack's
+deployment channel and whether its image tag matches (`ok`, `drift`, `pinned`,
+`exempt` or `local`). The `default` column is `yes` when the effective image
+equals the `${VAR:-default}` fallback declared in the Compose file, and `no` when
+`.env` overrides it. It is `-` when Compose declares no fallback. An empty value
+in `.env` is treated the same as unset, matching Compose.
 
 ```sh
 emobase image                                      # same as emobase image list
@@ -251,19 +254,38 @@ emobase image set species-web emobase-web:local    # every species stack
 emobase image set species-web emobase-web:local --only Tcas
 emobase image set ontologyservice ghcr.io/emobase/ibb-ontologyservice:test
 emobase image set oba azul/zulu-openjdk:7 --only Tcas
-emobase image reset genomics                       # back to the Compose default
+emobase image reset genomics                       # back to the stack channel tag
 emobase image reset species-web --only Tcas
 emobase image reset --all                          # every managed override
 ```
 
-`set` updates the key in place, or appends it when absent. `reset` removes it;
-`reset --all` removes every managed image override in the workspace and saves
-each affected `.env` once. When the Compose file declares no fallback, a
-targeted reset refuses to remove the image; `reset --all` leaves that image
-unchanged and prints a warning. Both preserve comments and ordering and keep a
-`.env.bak` copy. `reset --all` cannot be combined with a target or `--only`.
-Neither recreates containers: run `emobase up --only portal` (or the affected
-checkout or `--only species`) to apply the change.
+`set` updates the key in place, or appends it when absent. Setting a channel
+image to a tag that differs from the stack channel is allowed but prints a
+warning. For channel-managed images (`genomics`, `portal-web`, `species-web`,
+`annotation`), `reset` writes the stack's channel image (`:main` or `:dev`)
+explicitly to `.env`. For pinned or exempt targets (`ontologyservice`, `oba`),
+`reset` removes the override so Compose uses its own default. `reset --all`
+applies the same rules across the workspace and saves each affected `.env` once.
+When a pinned target has no Compose fallback, a targeted reset refuses and
+`reset --all` leaves it unchanged with a warning. All resets preserve comments
+and ordering and keep a `.env.bak` copy. `reset --all` cannot be combined with a
+target or `--only`. Neither recreates containers: run `emobase up --only portal`
+(or the affected checkout or `--only species`) to apply the change.
+
+### Deployment channels
+
+Each portal/species stack has a channel, `main` or `dev`, stored in
+`.emobase/state.json` and defaulting to the checkout branch when it is `main` or
+`dev` (otherwise `main`). `emobase switch <channel>` checks out the branch where
+the repository has it, records the channel and aligns every channel-managed
+image in `.env` to `:<channel>`. Repositories without the branch (for example
+`emobase-portal-deploy` has no `dev` branch) keep their current branch. Pinned
+and third-party images are unchanged.
+
+`emobase doctor` warns on image/checkout channel drift; `emobase up` and
+`emobase update` print a channel warning block before acting but continue.
+`emobase doctor --live` also compares running container images with the channel.
+Use `emobase doctor --strict` to fail on warnings.
 
 Supporting service targets are the overridable images in
 `emobase-deploy/compose.yml` plus the Tcas overlay. Other images, such as

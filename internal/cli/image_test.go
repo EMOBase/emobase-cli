@@ -253,14 +253,14 @@ func TestImageSetPreservesCommentsAndCreatesBackup(t *testing.T) {
 	}
 }
 
-func TestImageResetRemovesOverride(t *testing.T) {
+func TestImageResetSetsChannelTag(t *testing.T) {
 	root, _ := imageFixture(t)
 	out, errb, err := runImageCLI(t, "--workspace", root, "image", "reset", "genomics")
 	if err != nil {
 		t.Fatalf("err = %v, stderr = %s", err, errb)
 	}
-	if !strings.Contains(out, "(default: ghcr.io/emobase/emobase-genomics:main)") {
-		t.Errorf("output does not show the default:\n%s", out)
+	if !strings.Contains(out, "ghcr.io/emobase/emobase-genomics:main") {
+		t.Errorf("output does not show the channel image:\n%s", out)
 	}
 
 	path := filepath.Join(root, "emobase-portal-deploy", ".env")
@@ -268,8 +268,8 @@ func TestImageResetRemovesOverride(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(data), "EMOBASE_GENOMICS_IMAGE") {
-		t.Fatalf("override was not removed:\n%s", data)
+	if !strings.Contains(string(data), "EMOBASE_GENOMICS_IMAGE=ghcr.io/emobase/emobase-genomics:main\n") {
+		t.Fatalf("override was not reset to the channel tag:\n%s", data)
 	}
 	if !strings.Contains(string(data), "# portal\n") || !strings.Contains(string(data), "EMOBASE_PORTAL_WEB_IMAGE=\n") {
 		t.Fatalf(".env lost other content:\n%s", data)
@@ -405,14 +405,17 @@ func TestImageResetAllRemovesEveryOverride(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(portal), "EMOBASE_GENOMICS_IMAGE") {
-		t.Fatalf("portal override was not removed:\n%s", portal)
+	if !strings.Contains(string(portal), "EMOBASE_GENOMICS_IMAGE=ghcr.io/emobase/emobase-genomics:main\n") {
+		t.Fatalf("portal image was not reset to the channel tag:\n%s", portal)
 	}
 	tcas, err := os.ReadFile(filepath.Join(root, "emobase-deploy-tcas", ".env"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"EMOBASE_WEB_IMAGE", "ONTOLOGYSERVICE_IMAGE", "OBA_IMAGE"} {
+	if !strings.Contains(string(tcas), "EMOBASE_WEB_IMAGE=ghcr.io/emobase/emobase-web:main\n") {
+		t.Fatalf("species web image was not reset to the channel tag:\n%s", tcas)
+	}
+	for _, key := range []string{"ONTOLOGYSERVICE_IMAGE", "OBA_IMAGE"} {
 		if strings.Contains(string(tcas), key) {
 			t.Fatalf("%s was not removed:\n%s", key, tcas)
 		}
@@ -442,41 +445,71 @@ func imageNoFallbackFixture(t *testing.T) string {
 	return root
 }
 
-func TestImageResetRefusesWhenComposeHasNoFallback(t *testing.T) {
-	root := imageNoFallbackFixture(t)
-	_, _, err := runImageCLI(t, "--workspace", root, "image", "reset", "genomics")
-	if err == nil || !strings.Contains(err.Error(), "no Compose fallback") {
-		t.Fatalf("err = %v", err)
-	}
+func imagePinnedNoFallbackFixture(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	mkCLIStack(t, root, "emobase-deploy-tcas", `services:
+  directus:
+    image: directus/directus:11
+  ontologyservice:
+    image: ${ONTOLOGYSERVICE_IMAGE}
+  fe:
+    image: ${EMOBASE_WEB_IMAGE}
+`, "MAIN_SPECIES=Tcas\nONTOLOGYSERVICE_IMAGE=ghcr.io/emobase/ibb-ontologyservice:test\nEMOBASE_WEB_IMAGE=ghcr.io/emobase/emobase-web:test\n")
+	return root
+}
 
+func TestImageResetChannelWritesExplicitWithoutComposeFallback(t *testing.T) {
+	root := imageNoFallbackFixture(t)
+	out, errb, err := runImageCLI(t, "--workspace", root, "image", "reset", "genomics")
+	if err != nil {
+		t.Fatalf("err = %v, stderr = %s", err, errb)
+	}
+	if !strings.Contains(out, "ghcr.io/emobase/emobase-genomics:main") {
+		t.Fatalf("output does not show the channel image:\n%s", out)
+	}
 	data, err := os.ReadFile(filepath.Join(root, "emobase-portal-deploy", ".env"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(data), "EMOBASE_GENOMICS_IMAGE=emobase-genomics:local\n") {
+	if !strings.Contains(string(data), "EMOBASE_GENOMICS_IMAGE=ghcr.io/emobase/emobase-genomics:main\n") {
+		t.Fatalf("channel image was not written:\n%s", data)
+	}
+}
+
+func TestImageResetRefusesPinnedWithoutComposeFallback(t *testing.T) {
+	root := imagePinnedNoFallbackFixture(t)
+	_, _, err := runImageCLI(t, "--workspace", root, "image", "reset", "ontology")
+	if err == nil || !strings.Contains(err.Error(), "no Compose fallback") {
+		t.Fatalf("err = %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(root, "emobase-deploy-tcas", ".env"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "ONTOLOGYSERVICE_IMAGE=ghcr.io/emobase/ibb-ontologyservice:test\n") {
 		t.Fatalf(".env was modified before the preflight failed:\n%s", data)
 	}
 }
 
-func TestImageResetAllSkipsNoFallback(t *testing.T) {
-	root := imageNoFallbackFixture(t)
+func TestImageResetAllSkipsPinnedNoFallback(t *testing.T) {
+	root := imagePinnedNoFallbackFixture(t)
 	out, errb, err := runImageCLI(t, "--workspace", root, "image", "reset", "--all")
 	if err != nil {
 		t.Fatalf("err = %v, stderr = %s", err, errb)
 	}
-	if !strings.Contains(out, "left genomics unchanged") || !strings.Contains(out, "no Compose fallback") {
+	if !strings.Contains(out, "left ontologyservice unchanged") || !strings.Contains(out, "no Compose fallback") {
 		t.Fatalf("output does not explain the skipped image:\n%s", out)
 	}
-
-	data, err := os.ReadFile(filepath.Join(root, "emobase-portal-deploy", ".env"))
+	data, err := os.ReadFile(filepath.Join(root, "emobase-deploy-tcas", ".env"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(data), "EMOBASE_GENOMICS_IMAGE=emobase-genomics:local\n") {
-		t.Fatalf("no-fallback image should be left untouched:\n%s", data)
+	if !strings.Contains(string(data), "ONTOLOGYSERVICE_IMAGE=ghcr.io/emobase/ibb-ontologyservice:test\n") {
+		t.Fatalf("no-fallback pinned image should be left untouched:\n%s", data)
 	}
-	if strings.Contains(string(data), "EMOBASE_PORTAL_WEB_IMAGE") {
-		t.Fatalf("fallback image should still be reset:\n%s", data)
+	if !strings.Contains(string(data), "EMOBASE_WEB_IMAGE=ghcr.io/emobase/emobase-web:main\n") {
+		t.Fatalf("channel image should reset to the channel tag:\n%s", data)
 	}
 }
 

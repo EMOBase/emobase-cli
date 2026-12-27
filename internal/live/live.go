@@ -17,6 +17,7 @@ import (
 type Container struct {
 	Service string `json:"Service"`
 	Name    string `json:"Name"`
+	Image   string `json:"Image"`
 	State   string `json:"State"`
 	Health  string `json:"Health"`
 	Status  string `json:"Status"`

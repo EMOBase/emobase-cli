@@ -53,6 +53,7 @@ func (a *App) upCmd() *cobra.Command {
 				return err
 			}
 			r := &scaffold.Runner{DryRun: dryRun, Stdout: cmd.OutOrStdout(), Stderr: cmd.ErrOrStderr()}
+			fmt.Fprint(cmd.OutOrStdout(), renderChannelWarnings(channelWarnings(ws, stacks)))
 			for _, st := range stacks {
 				if st.MissingEnv {
 					return fmt.Errorf("%s has no .env; run emobase create or ./init.sh first", st.Dir)
@@ -155,6 +156,7 @@ func (a *App) updateCmd() *cobra.Command {
 			}
 			out := cmd.OutOrStdout()
 			r := &scaffold.Runner{DryRun: dryRun, Stdout: out, Stderr: cmd.ErrOrStderr()}
+			fmt.Fprint(out, renderChannelWarnings(channelWarnings(ws, stacks)))
 			for _, st := range stacks {
 				fmt.Fprintln(out, title("Update "+st.Name))
 				if !noGit {

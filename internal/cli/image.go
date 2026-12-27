@@ -23,6 +23,14 @@ const (
 	imageGroupService = "service"
 )
 
+type imagePolicy string
+
+const (
+	imagePolicyChannel imagePolicy = "channel"
+	imagePolicyPinned  imagePolicy = "pinned"
+	imagePolicyExempt  imagePolicy = "exempt"
+)
+
 // imageTarget is one image the CLI knows how to inspect and change. The
 // variable belongs to the stack's own .env, so the CLI never stores the value.
 // ComposeFile is set for an image defined by an optional overlay: the target is
@@ -35,22 +43,28 @@ type imageTarget struct {
 	Group       string
 	ComposeFile string
 	Aliases     []string
+	Policy      imagePolicy
+	Repository  string
 }
 
 var managedImages = []imageTarget{
 	{Name: "genomics", Variable: "EMOBASE_GENOMICS_IMAGE", Role: workspace.RolePortal, Group: imageGroupApp,
-		Aliases: []string{"emobase-genomics", "genomicsservice"}},
+		Aliases: []string{"emobase-genomics", "genomicsservice"},
+		Policy:  imagePolicyChannel, Repository: "ghcr.io/emobase/emobase-genomics"},
 	{Name: "portal-web", Variable: "EMOBASE_PORTAL_WEB_IMAGE", Role: workspace.RolePortal, Group: imageGroupApp,
-		Aliases: []string{"portalweb", "emobase-portal-web", "portal"}},
+		Aliases: []string{"portalweb", "emobase-portal-web", "portal"},
+		Policy:  imagePolicyChannel, Repository: "ghcr.io/emobase/emobase-portal-web"},
 	{Name: "species-web", Variable: "EMOBASE_WEB_IMAGE", Role: workspace.RoleSpecies, Group: imageGroupApp,
-		Aliases: []string{"web", "emobase-web", "species"}},
+		Aliases: []string{"web", "emobase-web", "species"},
+		Policy:  imagePolicyChannel, Repository: "ghcr.io/emobase/emobase-web"},
 
 	{Name: "ontologyservice", Variable: "ONTOLOGYSERVICE_IMAGE", Role: workspace.RoleSpecies, Group: imageGroupService,
-		Aliases: []string{"ontology", "ontology-service"}},
+		Aliases: []string{"ontology", "ontology-service"}, Policy: imagePolicyPinned},
 	{Name: "annotation", Variable: "ANNOTATION_IMAGE", Role: workspace.RoleSpecies, Group: imageGroupService,
-		Aliases: []string{"emobase-annotation", "annotation-service"}},
+		Aliases: []string{"emobase-annotation", "annotation-service"},
+		Policy:  imagePolicyChannel, Repository: "ghcr.io/emobase/emobase-annotation"},
 	{Name: "oba", Variable: "OBA_IMAGE", Role: workspace.RoleSpecies, Group: imageGroupService,
-		ComposeFile: "compose.tcas.yml", Aliases: []string{"oba-image"}},
+		ComposeFile: "compose.tcas.yml", Aliases: []string{"oba-image"}, Policy: imagePolicyExempt},
 }
 
 func findImageTarget(name string) (imageTarget, bool) {
@@ -148,7 +162,7 @@ names one. Use emobase image --all to see the supporting service targets.`,
 			if err != nil {
 				return err
 			}
-			return a.applyImageSet(cmd, t, stacks, ref)
+			return a.applyImageSet(cmd, ws, t, stacks, ref)
 		},
 	}
 	cmd.Flags().StringVar(&only, "only", "", "limit to one stack (a species/checkout name for species images)")
@@ -161,12 +175,15 @@ func (a *App) imageResetCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "reset <target>",
 		Short: "Remove an image override and return to the Compose default",
-		Long: `reset removes the image variable from the selected stack's .env, so Compose
-uses the default declared in its own Compose file. Species targets apply to every
-species stack unless --only names one.
+		Long: `reset returns the selected stack's image to its supported default. For
+channel-managed images (web, portal-web, genomics, annotation) that means the
+stack's channel tag (:main or :dev), written explicitly to .env. Other targets
+remove the override so Compose uses its own default. Species targets apply to
+every species stack unless --only names one.
 
-With --all, reset removes every managed image override in the workspace. Each
-affected .env is saved once, preserving comments and keeping one .env.bak copy.`,
+With --all, reset applies the same rule to every managed image in the workspace.
+Each affected .env is saved once, preserving comments and keeping one .env.bak
+copy.`,
 		Args: cobra.RangeArgs(0, 1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ws, err := a.Workspace()
@@ -200,7 +217,7 @@ Examples:
 			if err != nil {
 				return err
 			}
-			return a.applyImageResetJobs(cmd, t.Name, []imageResetJob{{Target: t, Stacks: stacks}}, false)
+			return a.applyImageResetJobs(cmd, ws, t.Name, []imageResetJob{{Target: t, Stacks: stacks}}, false)
 		},
 	}
 	cmd.Flags().BoolVar(&all, "all", false, "remove every managed image override")
@@ -217,6 +234,9 @@ type imageRow struct {
 	Role     string `json:"role"`
 	Checkout string `json:"checkout"`
 	Dir      string `json:"dir,omitempty"`
+	Channel  string `json:"channel,omitempty"`
+	Policy   string `json:"policy,omitempty"`
+	Sync     string `json:"sync,omitempty"`
 }
 
 type imageChange struct {
@@ -246,13 +266,18 @@ func (a *App) runImageList(cmd *cobra.Command, all bool) error {
 
 func imageRows(ws *workspace.Workspace, all bool) []imageRow {
 	rows := make([]imageRow, 0)
+	channels := stackChannels(ws)
 	for _, t := range managedImages {
 		stacks := imageStacks(ws, t)
 		if !all && t.Group != imageGroupApp {
 			stacks = overrideStacks(stacks, t.Variable)
 		}
 		for _, st := range stacks {
-			rows = append(rows, imageRowFor(t, st))
+			row := imageRowFor(t, st)
+			row.Channel = channels[st]
+			row.Policy = string(t.Policy)
+			row.Sync = imageSyncStatus(t, st, row, row.Channel)
+			rows = append(rows, row)
 		}
 	}
 	return rows
@@ -369,6 +394,7 @@ func renderImages(rows []imageRow) string {
 	}
 	fmt.Fprintln(&b, title("Container images"))
 	fmt.Fprintln(&b, muted("  Effective image from each stack's .env, or the Compose default."))
+	fmt.Fprintln(&b, muted("  sync: ok = matches channel tag; drift = differs; pinned/exempt = not channel-managed; local = local build."))
 	fmt.Fprintln(&b, muted("  default (yes/no/-): yes = matches Compose fallback; no = .env override; - = no Compose fallback."))
 	fmt.Fprintln(&b)
 	var table [][]string
@@ -385,9 +411,16 @@ func renderImages(rows []imageRow) string {
 				def = "no"
 			}
 		}
-		table = append(table, []string{r.Target, r.Checkout, r.Variable, image, def})
+		channel, sync := r.Channel, r.Sync
+		if channel == "" {
+			channel = "-"
+		}
+		if sync == "" {
+			sync = "-"
+		}
+		table = append(table, []string{r.Target, r.Checkout, r.Variable, image, channel, sync, def})
 	}
-	fmt.Fprint(&b, ui.Table([]string{"target", "checkout", "variable", "image", "default"}, table))
+	fmt.Fprint(&b, ui.Table([]string{"target", "checkout", "variable", "image", "channel", "sync", "default"}, table))
 	fmt.Fprintln(&b)
 	fmt.Fprintln(&b, muted("Pin an image: emobase image set <target> <image>"))
 	fmt.Fprintln(&b, muted("Include supporting service images: emobase image --all"))
@@ -453,8 +486,9 @@ func validateImageRef(ref string) error {
 	return nil
 }
 
-func (a *App) applyImageSet(cmd *cobra.Command, t imageTarget, stacks []*workspace.Stack, ref string) error {
+func (a *App) applyImageSet(cmd *cobra.Command, ws *workspace.Workspace, t imageTarget, stacks []*workspace.Stack, ref string) error {
 	var changes []imageChange
+	var warnings []string
 	for _, st := range stacks {
 		if st.MissingEnv {
 			return fmt.Errorf("%s has no .env; run emobase create or ./init.sh first", st.Dir)
@@ -473,8 +507,16 @@ func (a *App) applyImageSet(cmd *cobra.Command, t imageTarget, stacks []*workspa
 			Target: t.Name, Checkout: st.Name, Variable: t.Variable,
 			Old: old, New: ref, Default: composeImageDefault(st, t),
 		})
+		if t.Policy == imagePolicyChannel {
+			channel := channelForStack(ws, st)
+			if imageTag(ref) != channel {
+				warnings = append(warnings, fmt.Sprintf(
+					"%s: %s image %s does not match channel %s (expected %s); run `emobase switch %s` or `emobase image reset %s` to align",
+					st.Name, t.Name, ref, channel, channelImage(t, channel), channel, t.Name))
+			}
+		}
 	}
-	return a.printImageChanges(cmd, t, changes)
+	return a.printImageChanges(cmd, t, changes, warnings...)
 }
 
 type imageResetJob struct {
@@ -487,6 +529,8 @@ type imageResetOp struct {
 	Stack   *workspace.Stack
 	Old     string
 	Default string
+	New     string
+	Unset   bool
 }
 
 func imageNoFallbackError(target, variable, checkout string) error {
@@ -503,10 +547,10 @@ func (a *App) applyImageResetAll(cmd *cobra.Command, ws *workspace.Workspace) er
 			jobs = append(jobs, imageResetJob{Target: t, Stacks: stacks})
 		}
 	}
-	return a.applyImageResetJobs(cmd, "", jobs, true)
+	return a.applyImageResetJobs(cmd, ws, "", jobs, true)
 }
 
-func (a *App) applyImageResetJobs(cmd *cobra.Command, label string, jobs []imageResetJob, skipNoFallback bool) error {
+func (a *App) applyImageResetJobs(cmd *cobra.Command, ws *workspace.Workspace, label string, jobs []imageResetJob, skipNoFallback bool) error {
 	// Check everything before editing any file: removing the only image value
 	// would leave Compose with nothing to run.
 	var ops []imageResetOp
@@ -516,11 +560,24 @@ func (a *App) applyImageResetJobs(cmd *cobra.Command, label string, jobs []image
 			if st.MissingEnv {
 				continue
 			}
+			def := composeImageDefault(st, job.Target)
+			if job.Target.Policy == imagePolicyChannel {
+				channel := channelForStack(ws, st)
+				desired := channelImage(job.Target, channel)
+				row := imageRowFor(job.Target, st)
+				if row.Image == desired {
+					continue
+				}
+				old, _ := st.Get(job.Target.Variable)
+				ops = append(ops, imageResetOp{
+					Target: job.Target, Stack: st, Old: old, Default: def, New: desired,
+				})
+				continue
+			}
 			old, ok := st.Get(job.Target.Variable)
 			if !ok {
 				continue
 			}
-			def := composeImageDefault(st, job.Target)
 			if def == "" {
 				if !skipNoFallback {
 					return imageNoFallbackError(job.Target.Name, job.Target.Variable, st.Name)
@@ -532,7 +589,7 @@ func (a *App) applyImageResetJobs(cmd *cobra.Command, label string, jobs []image
 				continue
 			}
 			ops = append(ops, imageResetOp{
-				Target: job.Target, Stack: st, Old: old, Default: def,
+				Target: job.Target, Stack: st, Old: old, Default: def, Unset: true,
 			})
 		}
 	}
@@ -541,17 +598,27 @@ func (a *App) applyImageResetJobs(cmd *cobra.Command, label string, jobs []image
 	var order []*workspace.Stack
 	dirty := map[*workspace.Stack]bool{}
 	for _, op := range ops {
-		if !op.Stack.Env.Unset(op.Target.Variable) {
+		var changed bool
+		if op.Unset {
+			changed = op.Stack.Env.Unset(op.Target.Variable)
+		} else {
+			changed = op.Stack.Env.Set(op.Target.Variable, op.New)
+		}
+		if !changed {
 			continue
 		}
 		if !dirty[op.Stack] {
 			dirty[op.Stack] = true
 			order = append(order, op.Stack)
 		}
-		changes = append(changes, imageChange{
+		ch := imageChange{
 			Target: op.Target.Name, Checkout: op.Stack.Name, Variable: op.Target.Variable,
-			Old: op.Old, Default: op.Default, Reset: true,
-		})
+			Old: op.Old, Default: op.Default, Reset: op.Unset,
+		}
+		if !op.Unset {
+			ch.New = op.New
+		}
+		changes = append(changes, ch)
 	}
 
 	for _, st := range order {

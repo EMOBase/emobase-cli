@@ -119,7 +119,8 @@ running, `emobase up` or `emobase bootstrap` creates the realm later.
 emobase create infra|portal|species   # scaffold .env; clones missing checkouts
 emobase bootstrap                     # first start, in dependency order
 emobase status                        # containers, databases, realms and URLs
-emobase doctor [--live]               # check the cross-repo configuration
+emobase doctor [--live] [--strict]    # check configuration and image channel drift
+emobase switch main|dev               # switch stacks and align EMOBase images
 emobase domain [plan|apply|status]    # change public URLs and Keycloak issuer
 emobase up                            # start in dependency order
 emobase down                          # stop dependants first

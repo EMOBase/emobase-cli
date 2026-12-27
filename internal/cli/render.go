@@ -27,8 +27,10 @@ func muted(s string) string { return ui.Muted(s) }
 
 func runChecks(ws *workspace.Workspace, withLive bool, cmd *cobra.Command) *checks.Report {
 	rep := checks.Run(ws)
+	addChannelFindings(ws, rep)
 	if withLive {
 		addLiveChecks(cmd.Context(), ws, rep)
+		addLiveChannelChecks(cmd.Context(), ws, rep)
 	}
 	rep.Sort()
 	return rep
